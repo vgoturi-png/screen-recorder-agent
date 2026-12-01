@@ -1,0 +1,358 @@
+'use strict';
+
+// Local storage for the Screen Recorder: folders, a SQLite catalog (sql.js, file-backed),
+// and file rules that never overwrite and never delete automatically.
+
+const fs = require('fs');
+const path = require('path');
+const initSqlJs = require('sql.js');
+
+const DB_FILE = 'library.sqlite';
+
+const FOLDERS = {
+  recordings: 'Recordings',
+  thumbnails: path.join('Recordings', 'Thumbnails'),
+  screenshots: 'Screenshots',
+  documentation: 'Documentation',
+  trash: 'Trash',
+};
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS recordings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  file_path TEXT NOT NULL UNIQUE,
+  format TEXT NOT NULL,
+  resolution TEXT,
+  source_name TEXT,
+  created_at TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  thumbnail_path TEXT
+);
+CREATE TABLE IF NOT EXISTS screenshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  recording_id INTEGER,
+  session TEXT,
+  file_path TEXT NOT NULL UNIQUE,
+  taken_at_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shots_recording ON screenshots(recording_id);
+CREATE INDEX IF NOT EXISTS idx_shots_session ON screenshots(session);
+`;
+
+let sqlModulePromise = null;
+function loadSql() {
+  if (!sqlModulePromise) sqlModulePromise = initSqlJs();
+  return sqlModulePromise;
+}
+
+function defaultRoot(documentsDir) {
+  return path.join(documentsDir, 'ScreenRecorder');
+}
+
+function folderPaths(root) {
+  const out = {};
+  for (const [key, rel] of Object.entries(FOLDERS)) out[key] = path.join(root, rel);
+  return out;
+}
+
+function ensureLayout(root) {
+  for (const dir of Object.values(folderPaths(root))) fs.mkdirSync(dir, { recursive: true });
+  return root;
+}
+
+// Returns a path that does not exist yet: "name.ext", then "name (1).ext", ...
+function uniquePath(dir, baseName, ext) {
+  let candidate = path.join(dir, baseName + ext);
+  for (let n = 1; fs.existsSync(candidate); n++) {
+    candidate = path.join(dir, `${baseName} (${n})${ext}`);
+  }
+  return candidate;
+}
+
+// Makes a string safe as a Windows file name.
+function sanitizeName(name) {
+  let s = String(name ?? '')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .slice(0, 120);
+  if (!s) s = 'Untitled';
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s)) s = `_${s}`;
+  return s;
+}
+
+function isInside(root, target) {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return rel === '' || (rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel));
+}
+
+function readConfig(configFile, fallbackRoot) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configFile, 'utf8'));
+    if (parsed && typeof parsed.storageRoot === 'string' && parsed.storageRoot) {
+      return { storageRoot: parsed.storageRoot };
+    }
+  } catch {
+    // missing or unreadable config: use the default location
+  }
+  return { storageRoot: fallbackRoot };
+}
+
+function writeConfig(configFile, config) {
+  fs.mkdirSync(path.dirname(configFile), { recursive: true });
+  const tmp = `${configFile}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2));
+  fs.renameSync(tmp, configFile);
+}
+
+function dirStats(dir) {
+  let files = 0;
+  let bytes = 0;
+  const walk = (current) => {
+    if (!fs.existsSync(current)) return;
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) {
+        files += 1;
+        bytes += fs.statSync(full).size;
+      }
+    }
+  };
+  walk(dir);
+  return { files, bytes };
+}
+
+class Library {
+  constructor(root, db, dbPath) {
+    this.root = root;
+    this.db = db;
+    this.dbPath = dbPath;
+  }
+
+  // Opens (or creates) the catalog stored inside the storage root.
+  static async open(root) {
+    ensureLayout(root);
+    const SQL = await loadSql();
+    const dbPath = path.join(root, DB_FILE);
+    const db = fs.existsSync(dbPath)
+      ? new SQL.Database(fs.readFileSync(dbPath))
+      : new SQL.Database();
+    db.exec(SCHEMA);
+    const lib = new Library(root, db, dbPath);
+    lib.save();
+    return lib;
+  }
+
+  // Writes the catalog to disk atomically so a crash cannot leave a half-written file.
+  save() {
+    const tmp = `${this.dbPath}.tmp`;
+    fs.writeFileSync(tmp, Buffer.from(this.db.export()));
+    fs.renameSync(tmp, this.dbPath);
+  }
+
+  get dirs() {
+    return folderPaths(this.root);
+  }
+
+  rel(absPath) {
+    return path.relative(this.root, absPath).split(path.sep).join('/');
+  }
+
+  abs(relPath) {
+    return path.join(this.root, ...relPath.split('/'));
+  }
+
+  run(sql, params = []) {
+    this.db.run(sql, params);
+  }
+
+  all(sql, params = []) {
+    const stmt = this.db.prepare(sql);
+    try {
+      stmt.bind(params);
+      const rows = [];
+      while (stmt.step()) rows.push(stmt.getAsObject());
+      return rows;
+    } finally {
+      stmt.free();
+    }
+  }
+
+  lastId() {
+    return this.all('SELECT last_insert_rowid() AS id')[0].id;
+  }
+
+  getRow(id) {
+    return this.all('SELECT * FROM recordings WHERE id = ?', [id])[0] || null;
+  }
+
+  toRecording(row) {
+    const filePath = this.abs(row.file_path);
+    const exists = fs.existsSync(filePath);
+    return {
+      id: row.id,
+      title: row.title,
+      format: row.format,
+      resolution: row.resolution,
+      sourceName: row.source_name,
+      createdAt: row.created_at,
+      durationMs: row.duration_ms,
+      sizeBytes: exists ? fs.statSync(filePath).size : row.size_bytes,
+      screenshotCount: row.screenshot_count || 0,
+      filePath,
+      exists,
+      thumbnailPath: row.thumbnail_path ? this.abs(row.thumbnail_path) : null,
+    };
+  }
+
+  getRecording(id) {
+    const row = this.getRow(id);
+    return row ? this.toRecording(this.withCounts(row)) : null;
+  }
+
+  withCounts(row) {
+    const count = this.all('SELECT COUNT(*) AS n FROM screenshots WHERE recording_id = ?', [row.id])[0].n;
+    return { ...row, screenshot_count: count };
+  }
+
+  addRecording({ title, filePath, format, resolution, sourceName, durationMs, thumbnailPath }) {
+    const size = fs.statSync(filePath).size;
+    this.run(
+      `INSERT INTO recordings
+         (title, file_path, format, resolution, source_name, created_at, duration_ms, size_bytes, thumbnail_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        title,
+        this.rel(filePath),
+        format,
+        resolution || null,
+        sourceName || null,
+        new Date().toISOString(),
+        Math.max(0, Math.round(durationMs || 0)),
+        size,
+        thumbnailPath ? this.rel(thumbnailPath) : null,
+      ],
+    );
+    const id = this.lastId();
+    this.save();
+    return this.getRecording(id);
+  }
+
+  listRecordings({ query = '' } = {}) {
+    const pattern = `%${String(query).trim().replace(/[\\%_]/g, '\\$&')}%`;
+    const rows = this.all(
+      `SELECT r.*, (SELECT COUNT(*) FROM screenshots s WHERE s.recording_id = r.id) AS screenshot_count
+         FROM recordings r
+        WHERE r.title LIKE ? ESCAPE '\\'
+        ORDER BY r.created_at DESC, r.id DESC`,
+      [pattern],
+    );
+    return rows.map((row) => this.toRecording(row));
+  }
+
+  // Renames the title and the file on disk. Never overwrites: a clashing name gets " (1)".
+  renameRecording(id, newTitle) {
+    const row = this.getRow(id);
+    if (!row) throw new Error('Recording not found.');
+    const title = String(newTitle ?? '').trim().slice(0, 200);
+    if (!title) throw new Error('The title cannot be empty.');
+
+    const oldPath = this.abs(row.file_path);
+    const dir = path.dirname(oldPath);
+    const ext = path.extname(oldPath);
+    const base = sanitizeName(title);
+
+    let newPath = oldPath;
+    if (path.basename(oldPath, ext) !== base) {
+      newPath = uniquePath(dir, base, ext);
+      if (fs.existsSync(oldPath)) fs.renameSync(oldPath, newPath);
+    }
+    this.run('UPDATE recordings SET title = ?, file_path = ? WHERE id = ?', [title, this.rel(newPath), id]);
+    this.save();
+    return this.getRecording(id);
+  }
+
+  // Moves the video and thumbnail into Trash and removes the catalog entry.
+  // Nothing is erased: the user empties Trash themselves.
+  deleteRecording(id) {
+    const row = this.getRow(id);
+    if (!row) throw new Error('Recording not found.');
+    const movedTo = [];
+    for (const rel of [row.file_path, row.thumbnail_path]) {
+      if (!rel) continue;
+      const src = this.abs(rel);
+      if (!fs.existsSync(src)) continue;
+      const ext = path.extname(src);
+      const dest = uniquePath(this.dirs.trash, path.basename(src, ext), ext);
+      fs.renameSync(src, dest);
+      movedTo.push(dest);
+    }
+    this.run('DELETE FROM recordings WHERE id = ?', [id]);
+    this.run('UPDATE screenshots SET recording_id = NULL WHERE recording_id = ?', [id]);
+    this.save();
+    return { movedTo };
+  }
+
+  // Saves a PNG screenshot. Files are created with 'wx', so an existing file is never replaced.
+  saveScreenshot(buffer, { session = null, takenAtMs = 0, recordingId = null } = {}) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const file = uniquePath(this.dirs.screenshots, `Screenshot ${stamp}`, '.png');
+    fs.writeFileSync(file, buffer, { flag: 'wx' });
+    this.run(
+      `INSERT INTO screenshots (recording_id, session, file_path, taken_at_ms, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [recordingId, session, this.rel(file), Math.round(takenAtMs), new Date().toISOString()],
+    );
+    const id = this.lastId();
+    this.save();
+    return { id, filePath: file };
+  }
+
+  // Attaches screenshots taken during a session to the recording saved from it.
+  linkSession(session, recordingId) {
+    if (!session) return;
+    this.run(
+      'UPDATE screenshots SET recording_id = ? WHERE session = ? AND recording_id IS NULL',
+      [recordingId, session],
+    );
+    this.save();
+  }
+
+  listScreenshots(recordingId) {
+    return this.all(
+      'SELECT id, file_path, taken_at_ms FROM screenshots WHERE recording_id = ? ORDER BY taken_at_ms',
+      [recordingId],
+    ).map((row) => ({ id: row.id, filePath: this.abs(row.file_path), takenAtMs: row.taken_at_ms }));
+  }
+
+  stats() {
+    const folders = Object.entries(this.dirs).map(([key, dir]) => {
+      const { files, bytes } = dirStats(dir);
+      return { key, path: dir, files, bytes };
+    });
+    const count = (table) => this.all(`SELECT COUNT(*) AS n FROM ${table}`)[0].n;
+    return {
+      root: this.root,
+      folders,
+      recordingCount: count('recordings'),
+      screenshotCount: count('screenshots'),
+    };
+  }
+}
+
+module.exports = {
+  Library,
+  FOLDERS,
+  defaultRoot,
+  ensureLayout,
+  uniquePath,
+  sanitizeName,
+  isInside,
+  readConfig,
+  writeConfig,
+};

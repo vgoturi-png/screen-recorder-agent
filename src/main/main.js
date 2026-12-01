@@ -1,0 +1,441 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, session, Menu } = require('electron');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { pathToFileURL } = require('url');
+// In the packaged app, FFmpeg is unpacked next to app.asar (it must run as a real file).
+const ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
+const storage = require('./storage');
+const media = require('./media');
+
+const E2E_TEST = process.argv.includes('--e2e'); // records a short clip through the real UI, then checks the library
+const E2E_MIC = process.argv.includes('--e2e-mic'); // also ticks Microphone, using Chromium's fake audio device
+const E2E_WINDOW = (process.argv.find((a) => a.startsWith('--e2e-window=')) || '').slice('--e2e-window='.length); // pick a window whose name contains this text
+const E2E_SYSTEM = process.argv.includes('--e2e-system'); // also ticks System audio
+if (E2E_MIC) {
+  app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+  app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
+}
+const SMOKE_TEST = process.argv.includes('--smoke') || E2E_TEST;
+const WINDOW_TITLE = 'Screen Recorder Agent';
+
+let win = null;
+let library = null;
+let configFile = null;
+let config = null;
+let storageWarning = null;
+let recordingActive = false;
+let pendingCloseAfterSave = false;
+let pendingCapture = null; // { sourceId, systemAudio } set just before getDisplayMedia
+let quitting = false;
+
+// ---------- helpers ----------
+
+function requireLibrary() {
+  if (!library) throw new Error('The library is not ready yet.');
+  return library;
+}
+
+function recordingOrThrow(id) {
+  const rec = requireLibrary().getRecording(Number(id));
+  if (!rec) throw new Error('Recording not found.');
+  return rec;
+}
+
+function nowStamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
+}
+
+function fileUrl(absPath) {
+  return pathToFileURL(absPath).href;
+}
+
+// Adds URLs the page can use directly; absolute paths stay in the main process.
+function toRendererRecording(rec) {
+  return {
+    id: rec.id,
+    title: rec.title,
+    format: rec.format,
+    resolution: rec.resolution,
+    sourceName: rec.sourceName,
+    createdAt: rec.createdAt,
+    durationMs: rec.durationMs,
+    sizeBytes: rec.sizeBytes,
+    screenshotCount: rec.screenshotCount,
+    exists: rec.exists,
+    fileUrl: rec.exists ? fileUrl(rec.filePath) : null,
+    thumbnailUrl: rec.thumbnailPath && fs.existsSync(rec.thumbnailPath) ? fileUrl(rec.thumbnailPath) : null,
+  };
+}
+
+async function openLibraryAt(root) {
+  const lib = await storage.Library.open(root);
+  library = lib;
+  storageWarning = null;
+  config.storageRoot = root;
+  storage.writeConfig(configFile, config);
+}
+
+// ---------- startup ----------
+
+async function boot() {
+  configFile = path.join(app.getPath('userData'), 'config.json');
+  if (E2E_TEST) {
+    // Tests use a temp library so they never add recordings to the user's Documents folder.
+    library = await storage.Library.open(path.join(os.tmpdir(), 'sr-e2e-library'));
+    return;
+  }
+  const defaultRoot = storage.defaultRoot(app.getPath('documents'));
+  config = storage.readConfig(configFile, defaultRoot);
+  try {
+    library = await storage.Library.open(config.storageRoot);
+  } catch (err) {
+    // The custom folder is unavailable (drive unplugged, permissions). Use the default for this session
+    // and keep the saved choice so the next start tries it again.
+    storageWarning = `Could not open ${config.storageRoot} (${err.message}). Using ${defaultRoot} for now.`;
+    console.error(storageWarning);
+    library = await storage.Library.open(defaultRoot);
+  }
+}
+
+// ---------- IPC ----------
+
+function registerIpc() {
+  ipcMain.handle('app:info', () => ({
+    storageRoot: requireLibrary().root,
+    defaultRoot: storage.defaultRoot(app.getPath('documents')),
+    ffmpegAvailable: Boolean(ffmpegPath && fs.existsSync(ffmpegPath)),
+    storageWarning,
+  }));
+
+  ipcMain.handle('sources:list', async () => {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen', 'window'],
+      thumbnailSize: { width: 320, height: 180 },
+      fetchWindowIcons: false,
+    });
+    return sources
+      .filter((s) => s.name && s.name !== WINDOW_TITLE)
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        kind: s.id.startsWith('screen:') ? 'screen' : 'window',
+        thumbnail: s.thumbnail.isEmpty() ? null : s.thumbnail.toDataURL(),
+      }));
+  });
+
+  ipcMain.handle('capture:prepare', (_e, payload) => {
+    pendingCapture = { sourceId: String(payload.sourceId), systemAudio: Boolean(payload.systemAudio) };
+  });
+
+  ipcMain.on('recording:state', (_e, active) => {
+    recordingActive = Boolean(active);
+  });
+
+  ipcMain.on('recording:saved', () => {
+    if (pendingCloseAfterSave && win) {
+      pendingCloseAfterSave = false;
+      quitting = true;
+      win.close();
+    }
+  });
+
+  ipcMain.handle('recording:save', async (_e, payload) => {
+    const lib = requireLibrary();
+    const data = Buffer.from(payload.data);
+    if (data.length === 0) throw new Error('The recording is empty; nothing was saved.');
+
+    const title = String(payload.title || '').trim() || `Recording ${nowStamp()}`;
+    const base = storage.sanitizeName(title);
+
+    // 1) Keep the raw WebM in a temp work folder.
+    const workDir = path.join(os.tmpdir(), 'ScreenRecorderAgent-work');
+    fs.mkdirSync(workDir, { recursive: true });
+    const webm = storage.uniquePath(workDir, base, '.webm');
+    fs.writeFileSync(webm, data, { flag: 'wx' });
+
+    // 2) Convert to MP4 in Recordings. If that fails, keep the WebM as the saved file.
+    let filePath;
+    let format;
+    let warning = null;
+    try {
+      filePath = storage.uniquePath(lib.dirs.recordings, base, '.mp4');
+      await media.convertToMp4(ffmpegPath, webm, filePath);
+      format = 'mp4';
+      fs.rmSync(webm, { force: true });
+    } catch (err) {
+      console.error('MP4 conversion failed:', err.message);
+      warning = 'MP4 conversion failed, so the recording was saved as WebM.';
+      filePath = storage.uniquePath(lib.dirs.recordings, base, '.webm');
+      fs.copyFileSync(webm, filePath, fs.constants.COPYFILE_EXCL);
+      fs.rmSync(webm, { force: true });
+      format = 'webm';
+    }
+
+    // 3) Thumbnail (optional).
+    let thumbnailPath = null;
+    try {
+      thumbnailPath = storage.uniquePath(lib.dirs.thumbnails, base, '.jpg');
+      await media.makeThumbnail(ffmpegPath, filePath, thumbnailPath);
+    } catch (err) {
+      console.error('Thumbnail failed:', err.message);
+      thumbnailPath = null;
+    }
+
+    // 4) Catalog entry, then link screenshots taken during this recording.
+    const rec = lib.addRecording({
+      title,
+      filePath,
+      format,
+      resolution: payload.resolution,
+      sourceName: payload.sourceName,
+      durationMs: payload.durationMs,
+      thumbnailPath,
+    });
+    lib.linkSession(payload.session, rec.id);
+    return { recording: toRendererRecording(rec), warning };
+  });
+
+  ipcMain.handle('screenshot:save', (_e, payload) => {
+    const shot = requireLibrary().saveScreenshot(Buffer.from(payload.data), {
+      session: payload.session || null,
+      takenAtMs: payload.takenAtMs || 0,
+    });
+    return { id: shot.id, filePath: shot.filePath, fileUrl: fileUrl(shot.filePath) };
+  });
+
+  ipcMain.handle('library:list', (_e, payload) =>
+    requireLibrary().listRecordings({ query: payload?.query || '' }).map(toRendererRecording));
+
+  ipcMain.handle('library:rename', (_e, payload) =>
+    toRendererRecording(requireLibrary().renameRecording(Number(payload.id), String(payload.title))));
+
+  ipcMain.handle('library:delete', (_e, payload) => requireLibrary().deleteRecording(Number(payload.id)));
+
+  ipcMain.handle('library:export', async (_e, payload) => {
+    const rec = recordingOrThrow(payload.id);
+    if (!rec.exists) throw new Error('The video file is missing from the storage folder.');
+    const result = await dialog.showSaveDialog(win, {
+      title: 'Save a copy',
+      defaultPath: path.join(app.getPath('downloads'), path.basename(rec.filePath)),
+      filters: [{ name: rec.format.toUpperCase(), extensions: [rec.format] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false };
+    fs.copyFileSync(rec.filePath, result.filePath); // the copy is outside the library
+    return { saved: true, filePath: result.filePath };
+  });
+
+  ipcMain.handle('library:open', async (_e, payload) => {
+    const rec = recordingOrThrow(payload.id);
+    const error = await shell.openPath(rec.filePath);
+    if (error) throw new Error(error);
+  });
+
+  ipcMain.handle('library:reveal', (_e, payload) => {
+    const rec = recordingOrThrow(payload.id);
+    shell.showItemInFolder(rec.filePath);
+  });
+
+  ipcMain.handle('storage:info', () => ({
+    ...requireLibrary().stats(),
+    defaultRoot: storage.defaultRoot(app.getPath('documents')),
+  }));
+
+  ipcMain.handle('storage:change', async () => {
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Choose a folder for recordings',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths[0]) return { changed: false };
+    await openLibraryAt(result.filePaths[0]);
+    return { changed: true, root: library.root };
+  });
+
+  ipcMain.handle('storage:reset', async () => {
+    const root = storage.defaultRoot(app.getPath('documents'));
+    await openLibraryAt(root);
+    return { changed: true, root };
+  });
+
+  ipcMain.handle('folder:open', async (_e, folderPath) => {
+    const lib = requireLibrary();
+    const target = path.resolve(String(folderPath));
+    if (!storage.isInside(lib.root, target)) throw new Error('That folder is outside the storage location.');
+    const error = await shell.openPath(target);
+    if (error) throw new Error(error);
+  });
+}
+
+// ---------- window ----------
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 980,
+    minHeight: 640,
+    title: WINDOW_TITLE,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  Menu.setApplicationMenu(null);
+
+  // Stop the page from navigating away from the app.
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+
+  // Closing during a recording: ask first, then save before quitting.
+  win.on('close', (event) => {
+    if (quitting || !recordingActive) return;
+    event.preventDefault();
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      buttons: ['Keep recording', 'Stop, save and quit'],
+      defaultId: 1,
+      cancelId: 0,
+      message: 'A recording is in progress.',
+      detail: 'Stopping saves it to My Recordings before the app closes.',
+    });
+    if (choice === 1) {
+      pendingCloseAfterSave = true;
+      win.webContents.send('recording:stop-now');
+    }
+  });
+
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+
+  if (SMOKE_TEST) {
+    if (E2E_TEST) {
+      win.webContents.on('console-message', (_e, level, message) => console.log(`RENDERER[${level}] ${message}`));
+      win.webContents.on('render-process-gone', (_e, details) => console.log('RENDER_GONE ' + JSON.stringify(details)));
+      win.webContents.on('did-navigate', (_e, url) => console.log('NAVIGATED ' + url));
+    }
+    win.webContents.once('did-finish-load', async () => {
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 2500)); // let init() list sources
+        const result = await win.webContents.executeJavaScript(`({
+          bridge: typeof window.recorder === 'object',
+          navItems: document.querySelectorAll('nav [data-view]').length,
+          startButton: !!document.querySelector('#btn-start'),
+          sourceOptions: document.querySelectorAll('#source option').length,
+          storageHint: document.querySelector('#storage-hint')?.textContent || ''
+        })`);
+        console.log('SMOKE_RESULT ' + JSON.stringify(result));
+        if (E2E_TEST) {
+          const flow = await win.webContents.executeJavaScript(`(async () => {
+            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const msg = () => document.querySelector('#record-msg').textContent;
+            const want = ${JSON.stringify(E2E_WINDOW)};
+            const idx = want ? [...document.querySelectorAll('#source option')].findIndex((o) => o.textContent.includes(want)) : 0;
+            if (idx < 0) throw new Error('No window matches: ' + want);
+            document.querySelector('#source').selectedIndex = idx;
+            document.querySelector('#mic').checked = ${E2E_MIC};
+            document.querySelector('#sysaudio').checked = ${E2E_SYSTEM};
+            document.querySelector('#btn-start').click();
+            await sleep(3000);
+            const afterStart = document.querySelector('#rec-state').textContent;
+            document.querySelector('#btn-shot').click();
+            await sleep(1000);
+            document.querySelector('#btn-pause').click();
+            await sleep(1000);
+            document.querySelector('#btn-pause').click();
+            await sleep(1000);
+            document.querySelector('#btn-stop').click();
+            for (let i = 0; i < 120; i++) {
+              await sleep(500);
+              if (/Saved|Save failed/.test(msg())) break;
+            }
+            document.querySelector('nav [data-view="library"]').click();
+            await sleep(1000);
+            const img = document.querySelector('#library-list .thumb img');
+            const playButton = [...document.querySelectorAll('#library-list .rec button')].find((b) => b.textContent === 'Play');
+            if (!playButton) return { afterStart, message: msg(), libraryCards: document.querySelectorAll('#library-list .rec').length };
+            playButton.click();
+            await sleep(2000);
+            const video = document.querySelector('#player-video');
+            const playback = {
+              readyState: video.readyState,
+              duration: Math.round(video.duration * 100) / 100,
+              width: video.videoWidth,
+              height: video.videoHeight,
+            };
+            document.querySelector('#player-close').click();
+            return {
+              afterStart,
+              message: msg(),
+              timer: document.querySelector('#timer').textContent,
+              libraryCards: document.querySelectorAll('#library-list .rec').length,
+              thumbLoaded: img ? img.naturalWidth > 0 : false,
+              playback,
+            };
+          })()`, true);
+          const lib = requireLibrary();
+          const list = lib.listRecordings();
+          const shots = list.length ? lib.listScreenshots(list[0].id) : [];
+          console.log('E2E_FLOW ' + JSON.stringify(flow));
+          console.log('E2E_LIBRARY ' + JSON.stringify(list.map((r) => ({
+            title: r.title, format: r.format, exists: r.exists, durationMs: r.durationMs,
+            sizeBytes: r.sizeBytes, hasThumb: !!r.thumbnailPath && fs.existsSync(r.thumbnailPath),
+            screenshots: shots.length,
+          }))));
+        }
+        const shot = await win.webContents.capturePage();
+        fs.writeFileSync(path.join(os.tmpdir(), 'sr-smoke.png'), shot.toPNG());
+        app.exit(0);
+      } catch (err) {
+        console.error('SMOKE_ERROR', err);
+        app.exit(1);
+      }
+    });
+  }
+}
+
+// ---------- app lifecycle ----------
+
+if (!app.requestSingleInstanceLock()) {
+  // Two instances would write the same catalog file.
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+
+  app.whenReady().then(async () => {
+    // Only the app's own page loads here. Allow microphone/camera ('media') and the
+    // screen capture that the chosen desktop source needs ('display-capture'). Deny everything else.
+    const ALLOWED_PERMISSIONS = new Set(['media', 'display-capture']);
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(ALLOWED_PERMISSIONS.has(permission));
+    });
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => ALLOWED_PERMISSIONS.has(permission));
+    registerIpc();
+    // The renderer names the source it chose; this handler hands that source to getDisplayMedia.
+    // System audio uses Electron's loopback (what the speakers play), not a desktop-constraint hack.
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      const wanted = pendingCapture;
+      pendingCapture = null;
+      const sources = await desktopCapturer.getSources({ types: ['screen', 'window'] });
+      const video = sources.find((s) => s.id === wanted?.sourceId) || sources[0];
+      if (!video) return callback(null);
+      callback({ video, audio: wanted?.systemAudio ? 'loopback' : undefined });
+    });
+    await boot();
+    createWindow();
+  }).catch((err) => {
+    console.error(err);
+    dialog.showErrorBox('Screen Recorder could not start', String(err.message || err));
+    app.quit();
+  });
+
+  app.on('window-all-closed', () => app.quit());
+}

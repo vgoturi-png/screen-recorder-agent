@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: file:; media-src 'self' file: blob:; object-src 'none'; base-uri 'none'">
+  <title>Screen Recorder Agent</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <h1>Screen Recorder</h1>
+    <nav>
+      <button data-view="record" class="active">New Recording</button>
+      <button data-view="library">My Recordings</button>
+      <button data-view="analysis">AI Analysis</button>
+      <button data-view="docs">Documentation</button>
+      <button data-view="storage">Storage Management</button>
+      <button data-view="settings">Settings</button>
+    </nav>
+    <p class="privacy">Works offline. Recordings stay on this computer.</p>
+    <p id="storage-hint" class="hint small"></p>
+  </aside>
+
+  <main>
+    <!-- New Recording -->
+    <section id="view-record" class="view active">
+      <h2>New Recording</h2>
+      <div class="grid-2">
+        <div class="card">
+          <label>Capture source
+            <select id="source"></select>
+          </label>
+          <button id="refresh-sources" class="ghost">Refresh sources</button>
+          <label>Quality
+            <select id="quality">
+              <option value="1080p">1080p (1920 × 1080)</option>
+              <option value="720p">720p (1280 × 720)</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="mic"> Microphone</label>
+          <label class="check"><input type="checkbox" id="sysaudio"> System audio (Windows)</label>
+          <p class="hint">Pick an entire screen or a specific window. A single browser tab can't be picked yet; choose its browser window.</p>
+        </div>
+        <div class="card">
+          <video id="preview" muted playsinline></video>
+          <div class="status-row">
+            <span id="timer" class="timer">00:00:00</span>
+            <span id="rec-state" class="state idle">Idle</span>
+          </div>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="btn-start" class="primary">Start</button>
+        <button id="btn-pause" disabled>Pause</button>
+        <button id="btn-stop" class="danger" disabled>Stop</button>
+        <button id="btn-shot" disabled>Screenshot</button>
+        <button id="btn-retry" class="hidden">Retry save</button>
+      </div>
+      <p id="record-msg" class="msg" role="status"></p>
+    </section>
+
+    <!-- My Recordings -->
+    <section id="view-library" class="view">
+      <div class="toolbar">
+        <h2>My Recordings</h2>
+        <input id="search" type="search" placeholder="Search by title">
+        <button id="reload" class="ghost">Refresh</button>
+      </div>
+      <div id="library-list" class="library"></div>
+      <p id="library-empty" class="hint hidden"></p>
+      <p id="library-msg" class="msg" role="status"></p>
+    </section>
+
+    <!-- AI Analysis -->
+    <section id="view-analysis" class="view">
+      <h2>AI Analysis</h2>
+      <div class="card">
+        <p>Not built yet. This version records, saves and lists videos. OCR, screen-change detection and key-screenshot extraction are the next step.</p>
+      </div>
+    </section>
+
+    <!-- Documentation -->
+    <section id="view-docs" class="view">
+      <h2>Documentation</h2>
+      <div class="card">
+        <p>Not built yet. SOP generation and PDF/DOCX/HTML export are the next step. Documents will be saved in the Documentation folder.</p>
+      </div>
+    </section>
+
+    <!-- Storage Management -->
+    <section id="view-storage" class="view">
+      <h2>Storage Management</h2>
+      <div class="card">
+        <p>Current folder: <code id="storage-root"></code></p>
+        <div class="controls">
+          <button id="storage-change">Change folder</button>
+          <button id="storage-reset" class="ghost">Use default folder</button>
+        </div>
+        <p class="hint">The app creates Recordings, Screenshots, Documentation, Trash and library.sqlite inside the folder you choose. Recordings already in the old folder stay there.</p>
+      </div>
+      <table id="storage-table">
+        <thead><tr><th>Folder</th><th>Files</th><th>Size</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="storage-totals" class="hint"></p>
+      <p id="storage-msg" class="msg" role="status"></p>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view">
+      <h2>Settings</h2>
+      <div class="card">
+        <label>Default quality
+          <select id="set-quality">
+            <option value="1080p">1080p</option>
+            <option value="720p">720p</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="set-mic"> Microphone on by default</label>
+        <label class="check"><input type="checkbox" id="set-sys"> System audio on by default</label>
+        <p class="hint">Saved on this computer.</p>
+      </div>
+      <div class="card">
+        <h3>Privacy</h3>
+        <p>Recordings are never uploaded. There is no cloud storage, and nothing is sent anywhere without your explicit consent.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="player">
+  <div class="dialog-head">
+    <h3 id="player-title"></h3>
+    <button id="player-close" class="ghost">Close</button>
+  </div>
+  <video id="player-video" controls></video>
+</dialog>
+
+<dialog id="rename-dialog">
+  <form method="dialog">
+    <h3>Rename recording</h3>
+    <input id="rename-input" required maxlength="200">
+    <div class="controls">
+      <button value="save" class="primary">Save</button>
+      <button value="cancel" class="ghost">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
