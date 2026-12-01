@@ -7,7 +7,8 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test tests/storage.test.js tests/media.test.js",
-    "dist": "electron-builder --win nsis --publish never"
+    "dist": "electron-builder --win nsis --publish never",
+    "dist:portable": "electron-builder --win portable --publish never"
   },
   "license": "UNLICENSED",
   "dependencies": {
