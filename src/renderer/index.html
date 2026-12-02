@@ -3,127 +3,405 @@
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: file:; media-src 'self' file: blob:; object-src 'none'; base-uri 'none'">
-  <title>Screen Recorder Agent</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stepcast</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <div class="app">
   <aside class="sidebar">
-    <h1>Screen Recorder</h1>
-    <nav>
-      <button data-view="record" class="active">New Recording</button>
-      <button data-view="library">My Recordings</button>
-      <button data-view="analysis">AI Analysis</button>
-      <button data-view="docs">Documentation</button>
-      <button data-view="storage">Storage Management</button>
-      <button data-view="settings">Settings</button>
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4.5" fill="#e5484d"/></svg>
+      <div>
+        <h1>Stepcast</h1>
+        <p class="brand-sub">Local recording &amp; documentation</p>
+      </div>
+    </div>
+
+    <nav aria-label="Start recording" class="start-nav">
+      <button data-view="record" class="rec-start active">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>
+        <span>New Recording</span>
+      </button>
     </nav>
-    <p class="privacy">Works offline. Recordings stay on this computer.</p>
-    <p id="storage-hint" class="hint small"></p>
+
+    <nav aria-label="Main">
+      <button data-view="library">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 9.5v5l4-2.5z" fill="currentColor"/></svg>
+        <span>My Recordings</span>
+      </button>
+    </nav>
+
+    <p class="nav-label">Manage</p>
+    <nav aria-label="Manage">
+      <button data-view="storage">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span>Storage</span>
+      </button>
+      <button data-view="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.8v3M12 18.2v3M4.6 7.4l2.6 1.5M16.8 15.1l2.6 1.5M4.6 16.6l2.6-1.5M16.8 8.9l2.6-1.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <p class="privacy">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        Works offline. Recordings stay on this computer.
+      </p>
+      <div class="storage-line">
+        <span class="storage-label">Saving to</span>
+        <span id="storage-hint" class="storage-path"></span>
+        <button id="storage-open" class="link-btn" type="button">Open folder</button>
+      </div>
+    </div>
   </aside>
 
   <main>
     <!-- New Recording -->
     <section id="view-record" class="view active">
-      <h2>New Recording</h2>
-      <div class="grid-2">
-        <div class="card">
-          <label>Capture source
-            <select id="source"></select>
-          </label>
-          <button id="refresh-sources" class="ghost">Refresh sources</button>
-          <label>Quality
-            <select id="quality">
-              <option value="1080p">1080p (1920 × 1080)</option>
-              <option value="720p">720p (1280 × 720)</option>
-            </select>
-          </label>
-          <label class="check"><input type="checkbox" id="mic"> Microphone</label>
-          <label class="check"><input type="checkbox" id="sysaudio"> System audio (Windows)</label>
-          <p class="hint">Pick an entire screen or a specific window. A single browser tab can't be picked yet; choose its browser window.</p>
+      <section class="page-hero">
+        <span class="hero-word" aria-hidden="true">RECORD</span>
+        <figure class="hero-figure">
+          <img src="assets/heroes/new-recording-cutout.webp" alt="A presenter pointing to the side, toward the recording controls" loading="lazy" width="180" height="220">
+        </figure>
+        <div class="hero-copy">
+          <h2>New Recording</h2>
+          <p class="hero-text">Pick a screen or window, then start. Your video is saved to My Recordings when you stop.</p>
         </div>
-        <div class="card">
-          <video id="preview" muted playsinline></video>
-          <div class="status-row">
-            <span id="timer" class="timer">00:00:00</span>
-            <span id="rec-state" class="state idle">Idle</span>
+        <div class="hero-aside hero-controls">
+          <button id="btn-start" class="start-big start-rec" title="Start recording"><span class="rec-dot" aria-hidden="true"></span>Start recording</button>
+          <span id="timer" class="timer">00:00:00</span>
+          <div class="hero-buttons">
+            <button id="btn-pause" class="hidden" title="Pause or resume the recording">Pause</button>
+            <button id="btn-stop" class="danger hidden" title="Stop and save to My Recordings">Stop &amp; save</button>
+            <button id="btn-shot" class="hidden" title="Save a PNG of the current frame">Screenshot</button>
+            <button id="btn-retry" class="hidden" title="Try saving the last recording again">Retry save</button>
           </div>
         </div>
+      </section>
+
+      <div class="record-layout">
+        <div class="card setup-card">
+          <div class="card-head">
+            <h3>Capture source</h3>
+            <button id="refresh-sources" class="ghost small-btn">Refresh</button>
+          </div>
+          <select id="source" class="hidden" tabindex="-1" aria-hidden="true"></select>
+          <div id="source-grid" class="source-grid" role="radiogroup" aria-label="Capture source"></div>
+
+          <div class="quick-row">
+            <div class="quick-cell quality-cell">
+              <span class="field-label" id="rec-quality-label">Quality</span>
+              <div class="segmented" role="radiogroup" aria-labelledby="rec-quality-label" id="rec-quality">
+                <button type="button" role="radio" data-value="720p" aria-checked="false">720p</button>
+                <button type="button" role="radio" data-value="1080p" aria-checked="true">1080p</button>
+                <button type="button" role="radio" data-value="4K" aria-checked="false">4K</button>
+              </div>
+              <select id="quality" class="hidden" tabindex="-1" aria-hidden="true">
+                <option value="1080p">1080p (1920 × 1080)</option>
+                <option value="720p">720p (1280 × 720)</option>
+                <option value="4K">4K (3840 × 2160)</option>
+              </select>
+            </div>
+            <div class="quick-cell toggle-cell">
+              <span class="field-label" id="rec-mic-label">Microphone</span>
+              <input type="checkbox" role="switch" class="switch" id="mic" aria-labelledby="rec-mic-label">
+            </div>
+            <div class="quick-cell toggle-cell">
+              <span class="field-label" id="rec-sys-label">System audio</span>
+              <input type="checkbox" role="switch" class="switch" id="sysaudio" aria-labelledby="rec-sys-label">
+            </div>
+          </div>
+          <div id="mic-meter-row" class="meter-row hidden">
+            <span class="caption">Mic level</span>
+            <div class="meter" aria-hidden="true"><span id="mic-level"></span></div>
+          </div>
+          <p class="caption">A single browser tab can't be picked yet; choose its browser window.</p>
+        </div>
+
+        <div class="card hero-record">
+          <div class="card-head">
+            <h3>Live preview</h3>
+            <span id="rec-state" class="state idle">Idle</span>
+          </div>
+          <div class="preview-frame">
+            <img id="preview-still" class="preview-still hidden" alt="">
+            <video id="preview" muted playsinline></video>
+            <div class="preview-empty" id="preview-empty">
+              <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="6" y="12" width="52" height="34" rx="4" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M24 54h16M32 46v8" stroke="currentColor" stroke-width="2.5"/><circle cx="32" cy="29" r="6" fill="#e5484d"/></svg>
+              <span>Choose a screen or window to preview it</span>
+            </div>
+          </div>
+          <p id="record-msg" class="msg" role="status"></p>
+        </div>
       </div>
-      <div class="controls">
-        <button id="btn-start" class="primary">Start</button>
-        <button id="btn-pause" disabled>Pause</button>
-        <button id="btn-stop" class="danger" disabled>Stop</button>
-        <button id="btn-shot" disabled>Screenshot</button>
-        <button id="btn-retry" class="hidden">Retry save</button>
-      </div>
-      <p id="record-msg" class="msg" role="status"></p>
     </section>
 
     <!-- My Recordings -->
     <section id="view-library" class="view">
-      <div class="toolbar">
-        <h2>My Recordings</h2>
-        <input id="search" type="search" placeholder="Search by title">
+      <section class="page-hero">
+        <span class="hero-word" aria-hidden="true">LIBRARY</span>
+        <figure class="hero-figure">
+          <img src="assets/heroes/my-recordings.webp" alt="A presenter holding a tablet showing video thumbnails" loading="lazy" width="200" height="200">
+        </figure>
+        <div class="hero-copy">
+          <p class="eyebrow">Library</p>
+          <h2>My Recordings <span class="badge badge-local title-badge">Runs locally</span></h2>
+          <p class="hero-text">Open, rename, copy or delete your saved videos.</p>
+          <button type="button" class="start-big hero-action" data-view-go="record">Start recording</button>
+        </div>
+        <div class="hero-aside hero-stats">
+          <div class="stat orange">
+            <span class="stat-label">Total recordings</span>
+            <strong id="lib-total">0</strong>
+          </div>
+          <div class="stat light">
+            <span class="stat-label">Storage used</span>
+            <strong id="lib-size">0 B</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Longest recording</span>
+            <strong id="lib-longest">00:00:00</strong>
+          </div>
+        </div>
+      </section>
+
+      <div class="list-bar">
+        <input id="search" type="search" placeholder="Search by title" aria-label="Search recordings">
         <button id="reload" class="ghost">Refresh</button>
+        <div class="segmented" role="radiogroup" aria-label="Filter by date" id="lib-filter">
+          <button type="button" role="radio" data-value="all" aria-checked="true" class="on">All</button>
+          <button type="button" role="radio" data-value="today" aria-checked="false">Today</button>
+          <button type="button" role="radio" data-value="week" aria-checked="false">This week</button>
+        </div>
+        <label class="sort-label">Sort by date
+          <select id="sort">
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+          </select>
+        </label>
       </div>
+
+      <ol class="flow-row" aria-label="Workflow">
+        <li class="flow-step done"><span class="flow-num">1</span><span><strong>Record</strong><small>Capture the screen</small></span></li>
+        <li class="flow-step"><span class="flow-num">2</span><span><strong>Analyse</strong><small>Find steps and errors</small></span></li>
+        <li class="flow-step"><span class="flow-num">3</span><span><strong>Document</strong><small>Write the guide</small></span></li>
+      </ol>
+
       <div id="library-list" class="library"></div>
-      <p id="library-empty" class="hint hidden"></p>
+      <div id="library-empty" class="empty-state hidden">
+        <img class="illus illus-empty" src="assets/illus-empty-recordings.png" width="280" alt="A monitor showing a recording in progress" loading="lazy">
+        <h3>No recordings yet</h3>
+        <p class="caption" id="library-empty-text">Your recordings appear here after you stop one.</p>
+        <button id="empty-start" class="start-big" type="button">Start recording</button>
+      </div>
       <p id="library-msg" class="msg" role="status"></p>
     </section>
 
-    <!-- AI Analysis -->
-    <section id="view-analysis" class="view">
-      <h2>AI Analysis</h2>
-      <div class="card">
-        <p>Not built yet. This version records, saves and lists videos. OCR, screen-change detection and key-screenshot extraction are the next step.</p>
-      </div>
-    </section>
+    <!-- Recording detail: Overview / Analysis / Documentation tabs -->
+    <section id="view-detail" class="view">
+      <button id="detail-back" class="link-btn back-btn" type="button">← Back to My Recordings</button>
+      <section class="page-hero">
+        <span class="hero-word" aria-hidden="true">LIBRARY</span>
+        <figure class="hero-figure">
+          <img id="detail-hero-img" src="assets/heroes/my-recordings.webp" alt="A presenter holding a tablet showing video thumbnails" loading="lazy" width="200" height="200">
+        </figure>
+        <div class="hero-copy">
+          <p class="eyebrow" id="detail-eyebrow">Recording</p>
+          <h2 id="detail-title"></h2>
+          <p class="hero-text" id="detail-text">
+            <span class="badge badge-local">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              Runs locally
+            </span>
+            <span id="detail-date"></span>
+          </p>
+        </div>
+        <div class="hero-aside hero-stats">
+          <div class="stat orange">
+            <span class="stat-label" id="detail-stat-label">Length</span>
+            <strong id="detail-stat">00:00:00</strong>
+          </div>
+        </div>
+      </section>
 
-    <!-- Documentation -->
-    <section id="view-docs" class="view">
-      <h2>Documentation</h2>
-      <div class="card">
-        <p>Not built yet. SOP generation and PDF/DOCX/HTML export are the next step. Documents will be saved in the Documentation folder.</p>
+      <div class="tabs" role="tablist" aria-label="Recording sections">
+        <button type="button" role="tab" id="tab-btn-overview" data-tab="overview" aria-selected="true" aria-controls="tab-overview" class="on">Overview</button>
+        <button type="button" role="tab" id="tab-btn-analysis" data-tab="analysis" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
+        <button type="button" role="tab" id="tab-btn-docs" data-tab="docs" aria-selected="false" aria-controls="tab-docs">Documentation</button>
+      </div>
+
+      <div id="tab-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-overview">
+        <div class="card detail-player">
+          <video id="detail-video" controls playsinline></video>
+        </div>
+        <div class="chips" id="detail-meta"></div>
+        <div class="actions detail-actions" id="detail-actions"></div>
+        <p id="detail-msg" class="msg" role="status"></p>
+      </div>
+
+      <div id="tab-analysis" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-analysis">
+        <div class="card soon-card">
+          <div class="soon-head">
+            <div>
+              <span class="badge">Coming next</span>
+              <h3>Analyse this recording</h3>
+              <p class="caption">Finds the apps used, screen changes, on-screen text and errors. Runs on this computer.</p>
+            </div>
+            <button type="button" class="notify-btn" data-notify="analysis">Notify me</button>
+          </div>
+          <img class="illus illus-preview" src="assets/illus-analysis-preview.png" width="260" alt="A magnifying glass over a laptop screen, examining the content" loading="lazy">
+
+          <div class="mock timeline-mock" aria-label="Preview: timeline with numbered steps">
+            <div class="tl-track"></div>
+            <div class="tl-step"><span class="tl-dot">1</span><strong>Open app</strong><small>0:00</small></div>
+            <div class="tl-step"><span class="tl-dot">2</span><strong>Edit text</strong><small>0:12</small></div>
+            <div class="tl-step err"><span class="tl-dot">3</span><strong>Error shown</strong><small>0:31</small></div>
+            <div class="tl-step"><span class="tl-dot">4</span><strong>Save file</strong><small>0:48</small></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="tab-docs" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-btn-docs">
+        <div class="card soon-card">
+          <div class="soon-head">
+            <div>
+              <span class="badge">Coming next</span>
+              <h3>Write a step-by-step guide</h3>
+              <p class="caption">Turns the recording into numbered steps with screenshots. Saved to your Documentation folder.</p>
+            </div>
+            <button type="button" class="notify-btn" data-notify="docs">Notify me</button>
+          </div>
+          <img class="illus illus-preview" src="assets/illus-documentation-preview.png" width="260" alt="A printed step-by-step guide on a desk beside a keyboard" loading="lazy">
+
+          <div class="mock doc-mock" aria-label="Preview: step-by-step document">
+            <p class="doc-title">SOP: Export a monthly report</p>
+            <p class="doc-obj"><strong>Objective:</strong> Save the report as PDF.</p>
+            <ol class="doc-steps">
+              <li><span class="doc-shot"></span><span><strong>Open the report</strong><small>Click Reports in the left menu.</small></span></li>
+              <li><span class="doc-shot"></span><span><strong>Choose PDF</strong><small>Select Export, then PDF.</small></span></li>
+              <li><span class="doc-shot"></span><span><strong>Save the file</strong><small>Pick a folder and click Save.</small></span></li>
+            </ol>
+          </div>
+        </div>
       </div>
     </section>
 
     <!-- Storage Management -->
     <section id="view-storage" class="view">
-      <h2>Storage Management</h2>
+      <section class="page-hero">
+        <span class="hero-word" aria-hidden="true">STORAGE</span>
+        <figure class="hero-figure">
+          <img src="assets/heroes/storage.webp" alt="A presenter holding a portable drive" loading="lazy" width="200" height="200">
+        </figure>
+        <div class="hero-copy">
+          <p class="eyebrow">Manage</p>
+          <h2>Storage</h2>
+          <p class="hero-text">Where your recordings and screenshots are kept, on this computer.</p>
+        </div>
+        <div class="hero-aside hero-controls">
+          <button type="button" id="hero-open-folder" class="start-big hero-action">Open folder</button>
+        </div>
+      </section>
+
+      <div class="stats">
+        <div class="stat orange">
+          <span class="stat-label">Recordings</span>
+          <strong id="stat-recordings">0</strong>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Screenshots</span>
+          <strong id="stat-screenshots">0</strong>
+        </div>
+        <div class="stat light">
+          <span class="stat-label">Total size</span>
+          <strong id="stat-size">0 B</strong>
+        </div>
+      </div>
+
       <div class="card">
+        <h3>Storage location</h3>
         <p>Current folder: <code id="storage-root"></code></p>
         <div class="controls">
           <button id="storage-change">Change folder</button>
           <button id="storage-reset" class="ghost">Use default folder</button>
         </div>
-        <p class="hint">The app creates Recordings, Screenshots, Documentation, Trash and library.sqlite inside the folder you choose. Recordings already in the old folder stay there.</p>
+        <p class="caption">The app creates Recordings, Screenshots, Documentation, Trash and library.sqlite inside the folder you choose. Recordings already in the old folder stay there.</p>
       </div>
+
+      <div id="storage-empty" class="empty-state storage-empty hidden">
+        <img class="illus illus-storage" src="assets/illus-storage.png" width="280" alt="An external hard drive with a video file on screen" loading="lazy">
+        <h3>Nothing stored yet</h3>
+        <p class="caption">Recordings you save appear here, with the space they use.</p>
+      </div>
+
+      <h3 class="section-title">Folders</h3>
       <table id="storage-table">
         <thead><tr><th>Folder</th><th>Files</th><th>Size</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
-      <p id="storage-totals" class="hint"></p>
+      <p id="storage-totals" class="caption"></p>
       <p id="storage-msg" class="msg" role="status"></p>
     </section>
 
     <!-- Settings -->
     <section id="view-settings" class="view">
-      <h2>Settings</h2>
-      <div class="card">
-        <label>Default quality
-          <select id="set-quality">
-            <option value="1080p">1080p</option>
-            <option value="720p">720p</option>
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" id="set-mic"> Microphone on by default</label>
-        <label class="check"><input type="checkbox" id="set-sys"> System audio on by default</label>
-        <p class="hint">Saved on this computer.</p>
-      </div>
-      <div class="card">
-        <h3>Privacy</h3>
-        <p>Recordings are never uploaded. There is no cloud storage, and nothing is sent anywhere without your explicit consent.</p>
+      <section class="page-hero">
+        <span class="hero-word" aria-hidden="true">SETTINGS</span>
+        <figure class="hero-figure">
+          <img src="assets/heroes/settings.webp" alt="A presenter with headphones, waving" loading="lazy" width="200" height="200">
+        </figure>
+        <div class="hero-copy">
+          <p class="eyebrow">Manage</p>
+          <h2>Settings</h2>
+          <p class="hero-text">Defaults for new recordings and your privacy.</p>
+        </div>
+        <div class="hero-aside hero-stats">
+          <div class="stat orange">
+            <span class="stat-label">Default quality</span>
+            <strong id="hero-quality">1080p</strong>
+          </div>
+        </div>
+      </section>
+      <div class="settings-col">
+        <div class="card">
+          <h3>Recording defaults</h3>
+          <div class="field">
+            <span class="field-label" id="quality-label">Default quality</span>
+            <div class="segmented" role="radiogroup" aria-labelledby="quality-label" id="set-quality">
+              <button type="button" role="radio" data-value="720p" aria-checked="false">720p</button>
+              <button type="button" role="radio" data-value="1080p" aria-checked="true">1080p</button>
+              <button type="button" role="radio" data-value="4K" aria-checked="false">4K</button>
+            </div>
+            <p class="caption">4K files are much larger and need a faster computer.</p>
+          </div>
+          <div class="switch-row">
+            <span class="switch-text">
+              <strong id="mic-label">Microphone</strong>
+              <small>Record your voice by default. You can still change it for each recording.</small>
+            </span>
+            <input type="checkbox" role="switch" class="switch" id="set-mic" aria-labelledby="mic-label">
+          </div>
+          <div class="switch-row">
+            <span class="switch-text">
+              <strong id="sys-label">System audio</strong>
+              <small>Record sound from apps and videos. Windows only.</small>
+            </span>
+            <input type="checkbox" role="switch" class="switch" id="set-sys" aria-labelledby="sys-label">
+          </div>
+          <p class="caption">Saved on this computer.</p>
+        </div>
+        <div class="card privacy-compact">
+          <span class="lock-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </span>
+          <div class="privacy-text">
+            <h3>Private by design</h3>
+            <p>Recordings are never uploaded. There is no cloud storage, and nothing leaves this computer without your consent.</p>
+          </div>
+          <img class="illus illus-privacy" src="assets/illus-privacy.png" width="140" alt="A desktop monitor showing a padlock" loading="lazy">
+        </div>
       </div>
     </section>
   </main>
@@ -140,7 +418,8 @@
 <dialog id="rename-dialog">
   <form method="dialog">
     <h3>Rename recording</h3>
-    <input id="rename-input" required maxlength="200">
+    <p class="caption">Use a clear name, such as the app or task you recorded.</p>
+    <input id="rename-input" required maxlength="200" aria-label="New title">
     <div class="controls">
       <button value="save" class="primary">Save</button>
       <button value="cancel" class="ghost">Cancel</button>

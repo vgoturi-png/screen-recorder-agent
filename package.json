@@ -1,6 +1,6 @@
 {
   "name": "screen-recorder-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local-first screen recorder with a recording library and SQLite catalog",
   "main": "src/main/main.js",
   "private": true,
@@ -19,10 +19,10 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0"
   },
-  "author": "Screen Recorder",
+  "author": "Stepcast",
   "build": {
     "appId": "local.screenrecorder.agent",
-    "productName": "Screen Recorder",
+    "productName": "Stepcast",
     "directories": {
       "output": "dist"
     },

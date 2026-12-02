@@ -19,7 +19,7 @@ if (E2E_MIC) {
   app.commandLine.appendSwitch('use-fake-ui-for-media-stream');
 }
 const SMOKE_TEST = process.argv.includes('--smoke') || E2E_TEST;
-const WINDOW_TITLE = 'Screen Recorder Agent';
+const WINDOW_TITLE = 'Stepcast';
 
 let win = null;
 let library = null;
@@ -115,7 +115,7 @@ function registerIpc() {
   ipcMain.handle('sources:list', async () => {
     const sources = await desktopCapturer.getSources({
       types: ['screen', 'window'],
-      thumbnailSize: { width: 320, height: 180 },
+      thumbnailSize: { width: 640, height: 360 },
       fetchWindowIcons: false,
     });
     return sources
@@ -386,8 +386,27 @@ function createWindow() {
             screenshots: shots.length,
           }))));
         }
+        const viewArg = process.argv.find((a) => a.startsWith('--view='));
+        const tabArg = process.argv.find((a) => a.startsWith('--tab='));
+        if (viewArg) {
+          const name = viewArg.slice('--view='.length);
+          if (name === 'detail') {
+            // Open the first recording's detail page from My Recordings.
+            await win.webContents.executeJavaScript(`document.querySelector('nav [data-view="library"]').click()`);
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            await win.webContents.executeJavaScript(`[...document.querySelectorAll('#library-list .rec .actions button.primary')][0].click()`);
+          } else {
+            await win.webContents.executeJavaScript(`document.querySelector('nav [data-view="${name}"]').click()`);
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+        if (tabArg) {
+          await win.webContents.executeJavaScript(`document.querySelector('[data-tab="${tabArg.slice('--tab='.length)}"]').click()`);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
         const shot = await win.webContents.capturePage();
-        fs.writeFileSync(path.join(os.tmpdir(), 'sr-smoke.png'), shot.toPNG());
+        const shotName = viewArg ? `sr-view-${viewArg.slice(7)}${tabArg ? `-${tabArg.slice(6)}` : ''}.png` : 'sr-smoke.png';
+        fs.writeFileSync(path.join(os.tmpdir(), shotName), shot.toPNG());
         app.exit(0);
       } catch (err) {
         console.error('SMOKE_ERROR', err);
@@ -398,6 +417,9 @@ function createWindow() {
 }
 
 // ---------- app lifecycle ----------
+
+// Keep settings in the existing folder when the product name changes (Stepcast).
+app.setPath('userData', path.join(app.getPath('appData'), 'screen-recorder-agent'));
 
 if (!app.requestSingleInstanceLock()) {
   // Two instances would write the same catalog file.
@@ -433,7 +455,7 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
   }).catch((err) => {
     console.error(err);
-    dialog.showErrorBox('Screen Recorder could not start', String(err.message || err));
+    dialog.showErrorBox('Stepcast could not start', String(err.message || err));
     app.quit();
   });
 

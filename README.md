@@ -1,4 +1,6 @@
-# Screen Recorder
+# Stepcast
+
+> Your screen, your steps, your documents, all on your PC.
 
 Local-first desktop screen recorder (Electron + FFmpeg + SQLite). Recordings stay on this computer.
 

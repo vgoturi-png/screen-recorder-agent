@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = { quality: '1080p', mic: false, systemAudio: false };
 const RESOLUTIONS = {
   '720p': { width: 1280, height: 720, bitrate: 4000000 },
   '1080p': { width: 1920, height: 1080, bitrate: 8000000 },
+  '4K': { width: 3840, height: 2160, bitrate: 35000000 },
 };
 
 // rec.state: 'idle' | 'recording' | 'paused' | 'saving'
@@ -96,11 +97,174 @@ function elapsedMs() {
 // ---------- navigation ----------
 
 function showView(name) {
-  document.querySelectorAll('nav [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  // The detail page belongs to My Recordings in the sidebar.
+  const navName = name === 'detail' ? 'library' : name;
+  document.querySelectorAll('nav [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === navName));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${name}`));
+  if (name !== 'detail') $('#detail-video').pause();
   if (name === 'library') loadLibrary();
   if (name === 'storage') loadStorage();
 }
+
+// ---------- recording detail: Overview / Analysis / Documentation ----------
+
+let currentDetail = null;
+
+function openDetail(r) {
+  currentDetail = r;
+  $('#detail-title').textContent = r.title;
+  $('#detail-date').textContent = formatDate(r.createdAt);
+  $('#detail-video').src = r.fileUrl;
+  $('#detail-msg').textContent = '';
+
+  const chips = $('#detail-meta');
+  chips.replaceChildren(
+    el('span', 'chip', formatDuration(r.durationMs)),
+    el('span', 'chip', formatSize(r.sizeBytes)),
+    el('span', 'chip', r.format.toUpperCase()),
+  );
+  if (r.resolution) chips.append(el('span', 'chip', r.resolution));
+
+  const actions = $('#detail-actions');
+  actions.replaceChildren(
+    makeActionButton('Rename', () => renameRecording(r)),
+    makeActionButton('Download copy', () => exportRecording(r)),
+    makeActionButton('Show in folder', () => api.library.reveal(r.id)),
+    makeActionButton('Delete', () => deleteRecording(r), { danger: true }),
+  );
+
+  selectTab('overview');
+  showView('detail');
+}
+
+function selectTab(name) {
+  document.querySelectorAll('.tabs [data-tab]').forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
+  $('#tab-overview').classList.toggle('hidden', name !== 'overview');
+  $('#tab-analysis').classList.toggle('hidden', name !== 'analysis');
+  $('#tab-docs').classList.toggle('hidden', name !== 'docs');
+  paintDetailHero(name);
+}
+
+// The detail hero follows the open tab: recording on Overview, the feature on Analysis and Documentation.
+const detailTextDefault = $('#detail-text').innerHTML;
+const DETAIL_HERO = {
+  analysis: {
+    eyebrow: 'Analysis',
+    title: 'Analyse this recording',
+    text: 'Finds the apps used, screen changes, on-screen text and errors. Runs on this computer.',
+    img: 'assets/heroes/analysis.webp',
+    alt: 'A presenter holding a magnifying glass',
+    statLabel: 'Status',
+    stat: 'Coming next',
+  },
+  docs: {
+    eyebrow: 'Documentation',
+    title: 'Write a step-by-step guide',
+    text: 'Turns the recording into numbered steps with screenshots. Saved to your Documentation folder.',
+    img: 'assets/heroes/documentation.webp',
+    alt: 'A presenter holding a clipboard and pen',
+    statLabel: 'Status',
+    stat: 'Coming next',
+  },
+};
+
+function paintDetailHero(name) {
+  const img = $('#detail-hero-img');
+  // One watermark word per tab: LIBRARY on Overview, ANALYSE and DOCS on the other two.
+  document.querySelector('#view-detail .hero-word').textContent = name === 'analysis' ? 'ANALYSE' : name === 'docs' ? 'DOCS' : 'LIBRARY';
+  const copy = DETAIL_HERO[name];
+  if (copy) {
+    $('#detail-eyebrow').textContent = copy.eyebrow;
+    $('#detail-title').textContent = copy.title;
+    $('#detail-text').textContent = copy.text;
+    $('#detail-stat-label').textContent = copy.statLabel;
+    $('#detail-stat').textContent = copy.stat;
+    img.src = copy.img;
+    img.alt = copy.alt;
+    return;
+  }
+  // Overview: the recording itself.
+  $('#detail-eyebrow').textContent = 'Recording';
+  $('#detail-title').textContent = currentDetail ? currentDetail.title : '';
+  $('#detail-text').innerHTML = detailTextDefault;
+  $('#detail-date').textContent = currentDetail ? formatDate(currentDetail.createdAt) : '';
+  $('#detail-stat-label').textContent = 'Length';
+  $('#detail-stat').textContent = currentDetail ? formatDuration(currentDetail.durationMs) : '00:00:00';
+  img.src = 'assets/heroes/my-recordings.webp';
+  img.alt = 'A presenter holding a tablet showing video thumbnails';
+}
+
+// Hero buttons: navigation and the storage folder.
+document.querySelectorAll('[data-view-go]').forEach((button) => {
+  button.addEventListener('click', () => showView(button.dataset.viewGo));
+});
+$('#hero-open-folder').addEventListener('click', () => {
+  if (storagePath) api.storage.openFolder(storagePath);
+});
+
+document.querySelectorAll('.tabs [data-tab]').forEach((button) => {
+  button.addEventListener('click', () => selectTab(button.dataset.tab));
+});
+$('#detail-back').addEventListener('click', () => showView('library'));
+
+// "Notify me" only records the request on this computer. The app sends no notifications yet.
+const NOTIFY_KEY = 'sr-notify';
+function notifyState() {
+  try { return JSON.parse(localStorage.getItem(NOTIFY_KEY)) || {}; } catch { return {}; }
+}
+function renderNotifyButtons() {
+  const state = notifyState();
+  document.querySelectorAll('[data-notify]').forEach((b) => {
+    const on = Boolean(state[b.dataset.notify]);
+    b.textContent = on ? 'On your list' : 'Notify me';
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+document.querySelectorAll('[data-notify]').forEach((button) => {
+  button.addEventListener('click', () => {
+    const state = notifyState();
+    state[button.dataset.notify] = !state[button.dataset.notify];
+    localStorage.setItem(NOTIFY_KEY, JSON.stringify(state));
+    renderNotifyButtons();
+  });
+});
+renderNotifyButtons();
+
+// ---------- storage path in the sidebar footer ----------
+
+let storagePath = '';
+
+// Keeps the start and end of a path: C:\Users\welcome\...\ScreenRecorder
+function middleTruncate(text, max = 34) {
+  if (text.length <= max) return text;
+  const keep = max - 1;
+  const head = Math.ceil(keep * 0.5);
+  const tail = keep - head;
+  return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
+
+function setStoragePath(path) {
+  storagePath = path || '';
+  const span = $('#storage-hint');
+  span.textContent = middleTruncate(storagePath);
+  span.title = storagePath;
+}
+
+// Illustrations fade in once loaded (lazy-loaded by the browser).
+document.querySelectorAll('img.illus').forEach((img) => {
+  const show = () => img.classList.add('loaded');
+  if (img.complete && img.naturalWidth > 0) show();
+  else img.addEventListener('load', show, { once: true });
+});
+
+$('#storage-open').addEventListener('click', () => {
+  if (storagePath) api.storage.openFolder(storagePath);
+});
 
 document.querySelectorAll('nav [data-view]').forEach((button) => {
   button.addEventListener('click', () => showView(button.dataset.view));
@@ -108,23 +272,156 @@ document.querySelectorAll('nav [data-view]').forEach((button) => {
 
 // ---------- recording ----------
 
+// Thumbnails of the screens and windows found by the last list, keyed by source id.
+const sourceThumbs = new Map();
+
 async function loadSources() {
   const select = $('#source');
+  const grid = $('#source-grid');
   const previous = select.value;
   try {
     const sources = await api.listSources();
     select.replaceChildren();
+    grid.replaceChildren();
+    sourceThumbs.clear();
     for (const source of sources) {
       const option = el('option', '', `${source.kind === 'screen' ? 'Screen' : 'Window'}: ${source.name}`);
       option.value = source.id;
       select.append(option);
+
+      if (source.thumbnail) sourceThumbs.set(source.id, source.thumbnail);
+      const tile = el('button', 'source-tile');
+      tile.type = 'button';
+      tile.setAttribute('role', 'radio');
+      tile.dataset.id = source.id;
+      const frame = el('span', 'source-frame');
+      if (source.thumbnail) {
+        const img = el('img');
+        img.src = source.thumbnail;
+        img.alt = '';
+        frame.append(img);
+      }
+      tile.append(frame, el('span', 'source-name', source.name));
+      tile.title = `${source.kind === 'screen' ? 'Screen' : 'Window'}: ${source.name}`;
+      tile.addEventListener('click', () => chooseSource(source.id));
+      grid.append(tile);
     }
     if (previous && sources.some((s) => s.id === previous)) select.value = previous;
-    if (!sources.length) say($('#record-msg'), 'No screens or windows found. Click Refresh sources.', 'warn');
+    else if (sources.length) select.value = sources[0].id;
+    paintSources();
+    if (!sources.length) say($('#record-msg'), 'No screens or windows found. Click Refresh.', 'warn');
   } catch (err) {
     say($('#record-msg'), `Could not list screens and windows: ${err.message}`, 'error');
   }
 }
+
+function chooseSource(id) {
+  if (rec.state !== 'idle') return;
+  $('#source').value = id;
+  paintSources();
+}
+
+// Marks the selected tile and shows its thumbnail as a still preview.
+function paintSources() {
+  const selected = $('#source').value;
+  document.querySelectorAll('#source-grid .source-tile').forEach((tile) => {
+    const on = tile.dataset.id === selected;
+    tile.classList.toggle('on', on);
+    tile.setAttribute('aria-checked', String(on));
+  });
+  paintPreview();
+}
+
+// Shows the still of the selected source while idle; the live video replaces it during recording.
+function paintPreview() {
+  const still = $('#preview-still');
+  const selected = $('#source').value;
+  const idle = rec.state === 'idle';
+  const url = idle && selected ? sourceThumbs.get(selected) : null;
+  if (url) {
+    still.src = url;
+    still.classList.remove('hidden');
+    $('#preview-empty').classList.add('hidden');
+  } else {
+    still.removeAttribute('src');
+    still.classList.add('hidden');
+    $('#preview-empty').classList.toggle('hidden', rec.state === 'recording' || rec.state === 'paused');
+  }
+}
+
+// Quality segmented control mirrors the hidden select.
+function paintQuality() {
+  const value = $('#quality').value;
+  document.querySelectorAll('#rec-quality button').forEach((b) => {
+    const on = b.dataset.value === value;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+
+document.querySelectorAll('#rec-quality button').forEach((button) => {
+  button.addEventListener('click', () => {
+    if (rec.state !== 'idle') return;
+    $('#quality').value = button.dataset.value;
+    paintQuality();
+  });
+});
+$('#source').addEventListener('change', paintSources);
+
+// ---------- microphone level meter (idle only; stops when recording starts) ----------
+
+let micMeter = null; // { stream, ctx, raf }
+
+function startMicMeter() {
+  if (micMeter) return;
+  const row = $('#mic-meter-row');
+  row.classList.remove('hidden');
+  navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then((stream) => {
+    if (!$('#mic').checked || rec.state !== 'idle') {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    const bar = $('#mic-level');
+    const meter = { stream, ctx, raf: 0 };
+    const tick = () => {
+      analyser.getByteTimeDomainData(data);
+      let peak = 0;
+      for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+      bar.style.width = `${Math.min(100, Math.round((peak / 128) * 160))}%`;
+      meter.raf = requestAnimationFrame(tick);
+    };
+    micMeter = meter;
+    tick();
+  }).catch(() => {
+    row.classList.add('hidden');
+    $('#mic').checked = false;
+    say($('#record-msg'), 'Microphone unavailable.', 'warn');
+  });
+}
+
+function stopMicMeter() {
+  if (!micMeter) return;
+  cancelAnimationFrame(micMeter.raf);
+  micMeter.stream.getTracks().forEach((t) => t.stop());
+  micMeter.ctx.close().catch(() => {});
+  micMeter = null;
+  $('#mic-level').style.width = '0%';
+}
+
+function syncMicMeter() {
+  if ($('#mic').checked && rec.state === 'idle') startMicMeter();
+  else {
+    stopMicMeter();
+    $('#mic-meter-row').classList.add('hidden');
+  }
+}
+
+$('#mic').addEventListener('change', syncMicMeter);
 
 function updateTimer() {
   $('#timer').textContent = formatDuration(elapsedMs());
@@ -137,12 +434,21 @@ function updateControls() {
   state.className = `state ${rec.state === 'recording' ? 'recording' : rec.state === 'paused' ? 'paused' : rec.state === 'saving' ? 'saving' : 'idle'}`;
 
   const live = rec.state === 'recording' || rec.state === 'paused';
+  $('#timer').classList.toggle('live', rec.state === 'recording');
+  // Start is the main action while idle; Pause, Stop and Screenshot appear only while live.
+  $('#btn-start').classList.toggle('hidden', rec.state !== 'idle');
   $('#btn-start').disabled = rec.state !== 'idle';
+  $('#btn-pause').classList.toggle('hidden', !live);
   $('#btn-pause').disabled = !live;
   $('#btn-pause').textContent = rec.state === 'paused' ? 'Resume' : 'Pause';
+  $('#btn-stop').classList.toggle('hidden', !live);
   $('#btn-stop').disabled = !live;
+  $('#btn-shot').classList.toggle('hidden', !live);
   $('#btn-shot').disabled = !live;
   $('#btn-retry').classList.toggle('hidden', !pendingSave);
+  paintPreview();
+  paintQuality();
+  syncMicMeter();
   $('#source').disabled = rec.state !== 'idle';
   $('#quality').disabled = rec.state !== 'idle';
   $('#mic').disabled = rec.state !== 'idle';
@@ -157,6 +463,7 @@ function releaseCapture() {
   rec.streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
   if (rec.audioCtx) rec.audioCtx.close().catch(() => {});
   $('#preview').srcObject = null;
+  $('#preview-empty').classList.remove('hidden');
   rec.streams = [];
   rec.audioCtx = null;
   rec.recorder = null;
@@ -170,6 +477,7 @@ function releaseCapture() {
 
 async function startRecording() {
   if (rec.state !== 'idle') return;
+  stopMicMeter(); // the recording opens its own microphone stream
   const msg = $('#record-msg');
   const sourceId = $('#source').value;
   if (!sourceId) {
@@ -240,6 +548,7 @@ async function startRecording() {
     });
 
     $('#preview').srcObject = new MediaStream([videoTrack]);
+    $('#preview-empty').classList.add('hidden');
     $('#preview').play().catch(() => {});
 
     recorder.start(1000);
@@ -367,8 +676,8 @@ api.onStopRequest(() => {
 
 let searchTimer = null;
 
-function makeActionButton(label, action, { disabled = false, danger = false } = {}) {
-  const button = el('button', danger ? 'danger' : '', label);
+function makeActionButton(label, action, { disabled = false, danger = false, primary = false } = {}) {
+  const button = el('button', danger ? 'danger' : primary ? 'primary' : '', label);
   button.disabled = disabled;
   button.addEventListener('click', () => {
     Promise.resolve()
@@ -390,23 +699,24 @@ function renderRecording(r) {
   } else {
     thumb.textContent = r.format.toUpperCase();
   }
+  if (r.durationMs) thumb.append(el('span', 'thumb-badge', formatDuration(r.durationMs)));
 
   const body = el('div', 'rec-body');
   body.append(el('h3', '', r.title));
-  const details = [
-    formatDate(r.createdAt),
-    formatDuration(r.durationMs),
-    formatSize(r.sizeBytes),
-    r.format.toUpperCase(),
-  ];
-  if (r.resolution) details.push(r.resolution);
-  if (r.screenshotCount) details.push(`${r.screenshotCount} screenshot${r.screenshotCount === 1 ? '' : 's'}`);
-  body.append(el('p', 'meta', details.join(' · ')));
+  const chips = el('div', 'chips');
+  chips.append(
+    el('span', 'chip', formatDate(r.createdAt)),
+    el('span', 'chip', formatSize(r.sizeBytes)),
+    el('span', 'chip', r.format.toUpperCase()),
+  );
+  if (r.resolution) chips.append(el('span', 'chip', r.resolution));
+  if (r.screenshotCount) chips.append(el('span', 'chip', `${r.screenshotCount} screenshot${r.screenshotCount === 1 ? '' : 's'}`));
+  body.append(chips);
   if (!r.exists) body.append(el('p', 'warn', 'The video file is missing from the storage folder.'));
 
   const actions = el('div', 'actions');
   actions.append(
-    makeActionButton('Play', () => playRecording(r), { disabled: !r.exists }),
+    makeActionButton('Open', () => openDetail(r), { disabled: !r.exists, primary: true }),
     makeActionButton('Rename', () => renameRecording(r), { disabled: !r.exists }),
     makeActionButton('Download copy', () => exportRecording(r), { disabled: !r.exists }),
     makeActionButton('Show in folder', () => api.library.reveal(r.id), { disabled: !r.exists }),
@@ -418,22 +728,69 @@ function renderRecording(r) {
   return card;
 }
 
+// Date filter for the library list: all, today, or the last seven days.
+let libFilter = 'all';
+
+function startOfDay(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+}
+
+function matchesFilter(r, filter) {
+  if (filter === 'all') return true;
+  const created = new Date(r.createdAt).getTime();
+  const now = new Date();
+  if (filter === 'today') return created >= startOfDay(now);
+  return created >= startOfDay(now) - 6 * 24 * 60 * 60 * 1000;
+}
+
+function paintLibFilter() {
+  document.querySelectorAll('#lib-filter button').forEach((b) => {
+    const on = b.dataset.value === libFilter;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+
 async function loadLibrary() {
   const list = $('#library-list');
   const empty = $('#library-empty');
-  const query = $('#search').value;
+  const query = $('#search').value.trim().toLowerCase();
   try {
-    const items = await api.library.list(query);
+    // Stats cover every recording; the list applies search, date filter and sort.
+    const all = await api.library.list('');
+    const longest = all.reduce((max, r) => Math.max(max, r.durationMs || 0), 0);
+    const totalBytes = all.reduce((sum, r) => sum + (r.sizeBytes || 0), 0);
+    $('#lib-total').textContent = String(all.length);
+    $('#lib-size').textContent = formatSize(totalBytes);
+    $('#lib-longest').textContent = formatDuration(longest);
+
+    const newestFirst = $('#sort').value !== 'oldest';
+    const items = all
+      .filter((r) => !query || r.title.toLowerCase().includes(query))
+      .filter((r) => matchesFilter(r, libFilter))
+      .sort((a, b) => (newestFirst ? -1 : 1) * (new Date(a.createdAt) - new Date(b.createdAt)));
+
     list.replaceChildren(...items.map(renderRecording));
-    empty.textContent = query
-      ? 'No recordings match your search.'
-      : 'No recordings yet. Make one on New Recording.';
-    empty.classList.toggle('hidden', items.length > 0);
+    paintLibFilter();
+    $('#library-empty-text').textContent = all.length && (query || libFilter !== 'all')
+      ? 'No recordings match this filter.'
+      : 'Your recordings appear here after you stop one.';
+    empty.classList.toggle('hidden', all.length > 0);
+    list.classList.toggle('hidden', all.length === 0);
     say($('#library-msg'), '');
   } catch (err) {
     say($('#library-msg'), `Could not load recordings: ${err.message}`, 'error');
   }
 }
+
+document.querySelectorAll('#lib-filter button').forEach((button) => {
+  button.addEventListener('click', () => {
+    libFilter = button.dataset.value;
+    loadLibrary();
+  });
+});
+$('#sort').addEventListener('change', loadLibrary);
+$('#empty-start').addEventListener('click', () => showView('record'));
 
 function playRecording(r) {
   const player = $('#player');
@@ -502,6 +859,10 @@ async function loadStorage() {
   const info = await api.storage.info();
   $('#storage-root').textContent = info.root;
   $('#storage-totals').textContent = `${info.recordingCount} recording${info.recordingCount === 1 ? '' : 's'} · ${info.screenshotCount} screenshot${info.screenshotCount === 1 ? '' : 's'}`;
+  $('#stat-recordings').textContent = String(info.recordingCount);
+  $('#stat-screenshots').textContent = String(info.screenshotCount);
+  $('#stat-size').textContent = formatSize(info.folders.reduce((sum, f) => sum + f.bytes, 0));
+  $('#storage-empty').classList.toggle('hidden', info.recordingCount > 0);
 
   const labels = {
     recordings: 'Recordings',
@@ -531,7 +892,7 @@ async function changeStorage(action) {
     const result = await action();
     if (result.changed) {
       say(msg, `Storage is now ${result.root}. The library has been reloaded.`, 'ok');
-      $('#storage-hint').textContent = `Saving to ${result.root}`;
+      setStoragePath(result.root);
       loadStorage();
     }
   } catch (err) {
@@ -552,18 +913,25 @@ $('#storage-reset').addEventListener('click', () => {
 
 function applySettingsToForms(settings) {
   $('#quality').value = settings.quality;
+  $('#hero-quality').textContent = settings.quality;
   $('#mic').checked = settings.mic;
   $('#sysaudio').checked = settings.systemAudio;
-  $('#set-quality').value = settings.quality;
+  document.querySelectorAll('#set-quality button').forEach((b) => {
+    const on = b.dataset.value === settings.quality;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
   $('#set-mic').checked = settings.mic;
   $('#set-sys').checked = settings.systemAudio;
 }
 
-$('#set-quality').addEventListener('change', (e) => {
-  const s = loadSettings();
-  s.quality = e.target.value;
-  saveSettings(s);
-  applySettingsToForms(s);
+document.querySelectorAll('#set-quality button').forEach((button) => {
+  button.addEventListener('click', () => {
+    const s = loadSettings();
+    s.quality = button.dataset.value;
+    saveSettings(s);
+    applySettingsToForms(s);
+  });
 });
 $('#set-mic').addEventListener('change', (e) => {
   const s = loadSettings();
@@ -583,7 +951,7 @@ $('#set-sys').addEventListener('change', (e) => {
 (async function init() {
   applySettingsToForms(loadSettings());
   const info = await api.appInfo();
-  $('#storage-hint').textContent = `Saving to ${info.storageRoot}`;
+  setStoragePath(info.storageRoot);
   if (info.storageWarning) say($('#storage-msg'), info.storageWarning, 'warn');
   if (!info.ffmpegAvailable) {
     say($('#record-msg'), 'FFmpeg is missing, so recordings will be saved as WebM.', 'warn');
