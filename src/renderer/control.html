@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Stepcast controls</title>
+  <link rel="stylesheet" href="control.css">
+</head>
+<body>
+  <div class="panel">
+    <div class="head">
+      <span class="title">Stepcast</span>
+      <button id="c-close" class="x" type="button" title="Close panel">×</button>
+    </div>
+    <div class="status">
+      <span id="dot" class="dot"></span>
+      <span id="state" class="state">Ready</span>
+    </div>
+    <div id="time" class="time">00:00</div>
+    <div id="msg" class="msg"></div>
+    <button id="c-start" class="btn start" type="button">
+      <span class="icon">●</span><span>Start recording</span>
+    </button>
+    <button id="c-pause" class="btn" type="button">
+      <span class="icon">❚❚</span><span id="pause-label">Pause</span>
+    </button>
+    <button id="c-shot" class="btn" type="button">
+      <span class="icon">◉</span><span>Screenshot</span>
+    </button>
+    <button id="c-stop" class="btn stop" type="button">
+      <span class="icon">■</span><span>Stop &amp; save</span>
+    </button>
+    <button id="c-open" class="btn ghost" type="button">Open Stepcast</button>
+  </div>
+  <script src="control.js"></script>
+</body>
+</html>

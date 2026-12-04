@@ -180,6 +180,37 @@ function registerIpc() {
     });
   });
 
+  // Renderer asks to hide or show the main window (hidden while capturing so it is never recorded).
+  ipcMain.handle('main:visible', (_e, visible) => {
+    if (!win || win.isDestroyed()) return false;
+    if (visible) showMainWindow();
+    else win.hide();
+    return true;
+  });
+
+  ipcMain.on('control:report', (_e, info) => {
+    controlInfo = {
+      state: String(info?.state || 'idle'),
+      elapsedMs: Number(info?.elapsedMs) || 0,
+      message: String(info?.message || ''),
+    };
+    pushControlInfo();
+  });
+
+  ipcMain.on('control:action', (_e, action) => {
+    if (action === 'show') {
+      showMainWindow();
+      return;
+    }
+    if (action === 'close') {
+      // Only offered while idle, so closing never leaves a recording without controls.
+      panelDismissed = true;
+      if (controlWin && !controlWin.isDestroyed()) controlWin.hide();
+      return;
+    }
+    if (win && !win.isDestroyed()) win.webContents.send('control:action', action);
+  });
+
   ipcMain.handle('capture:prepare', (_e, payload) => {
     pendingCapture = { sourceId: String(payload.sourceId), systemAudio: Boolean(payload.systemAudio) };
   });
@@ -309,6 +340,80 @@ function registerIpc() {
 
 // ---------- window ----------
 
+// ---------- side control panel ----------
+// Shown only while the main window is hidden (during recording, or when the user hides the app).
+// It is excluded from screen capture, so it never appears in a recording.
+let controlWin = null;
+let controlInfo = { state: 'idle', elapsedMs: 0, message: '' };
+const CONTROL_WIDTH = 176;
+const CONTROL_HEIGHT = 290;
+let panelDismissed = false; // true after the user closes the panel; reset when the app is hidden again
+
+// Bottom-right corner of the main screen, above the taskbar.
+function controlBarBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  return {
+    x: area.x + area.width - CONTROL_WIDTH - 14,
+    y: area.y + area.height - CONTROL_HEIGHT - 14,
+    width: CONTROL_WIDTH,
+    height: CONTROL_HEIGHT,
+  };
+}
+
+function ensureControlWindow() {
+  if (controlWin && !controlWin.isDestroyed()) return controlWin;
+  controlWin = new BrowserWindow({
+    ...controlBarBounds(),
+    frame: false,
+    transparent: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'control-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  controlWin.setAlwaysOnTop(true, 'screen-saver');
+  controlWin.setContentProtection(true); // keeps this panel out of screen recordings
+  controlWin.on('closed', () => {
+    controlWin = null;
+  });
+  controlWin.webContents.on('did-finish-load', pushControlInfo);
+  controlWin.loadFile(path.join(__dirname, '..', 'renderer', 'control.html'));
+  return controlWin;
+}
+
+function pushControlInfo() {
+  if (controlWin && !controlWin.isDestroyed()) controlWin.webContents.send('control:update', controlInfo);
+}
+
+// Shows the panel when the main window is hidden, and hides it when the main window is shown.
+function syncControlBar() {
+  const mainShown = Boolean(win && !win.isDestroyed() && win.isVisible());
+  if (quitting || !win || win.isDestroyed() || mainShown || panelDismissed) {
+    if (controlWin && !controlWin.isDestroyed()) controlWin.hide();
+    return;
+  }
+  ensureControlWindow();
+  controlWin.setBounds(controlBarBounds());
+  controlWin.show();
+  pushControlInfo();
+}
+
+function showMainWindow() {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 // Background MP4 conversion. One at a time, so several saves don't fight for the CPU.
 // If it fails, the WebM stays as the saved recording.
 let mp4Queue = Promise.resolve();
@@ -356,6 +461,17 @@ function createWindow() {
     },
   });
   Menu.setApplicationMenu(null);
+
+  // Keep the side panel in step with the main window.
+  win.on('show', syncControlBar);
+  win.on('hide', () => {
+    panelDismissed = false; // hiding the app again brings the panel back
+    syncControlBar();
+  });
+  win.on('closed', () => {
+    if (controlWin && !controlWin.isDestroyed()) controlWin.destroy();
+    controlWin = null;
+  });
 
   // Stop the page from navigating away from the app.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -474,6 +590,9 @@ function createWindow() {
           await win.webContents.executeJavaScript(`document.querySelector('[data-tab="${tabArg.slice('--tab='.length)}"]').click()`);
           await new Promise((resolve) => setTimeout(resolve, 400));
         }
+        // A hidden window cannot be captured, and the test may end with the app hidden in the side panel.
+        if (!win.isVisible()) showMainWindow();
+        await new Promise((resolve) => setTimeout(resolve, 300));
         const shot = await win.webContents.capturePage();
         const shotName = viewArg ? `sr-view-${viewArg.slice(7)}${tabArg ? `-${tabArg.slice(6)}` : ''}.png` : 'sr-smoke.png';
         fs.writeFileSync(path.join(os.tmpdir(), shotName), shot.toPNG());

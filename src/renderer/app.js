@@ -462,9 +462,19 @@ $('#mic').addEventListener('change', syncMicMeter);
 
 function updateTimer() {
   $('#timer').textContent = formatDuration(elapsedMs());
+  reportControl();
+}
+
+// Message shown in the side panel (for example "Saved").
+let controlMessage = '';
+
+// Keeps the side control panel in step with the recording.
+function reportControl() {
+  api.reportControl({ state: rec.state, elapsedMs: elapsedMs(), message: controlMessage });
 }
 
 function updateControls() {
+  reportControl();
   const label = { idle: 'Idle', recording: 'Recording', paused: 'Paused', saving: 'Saving' }[rec.state];
   const state = $('#rec-state');
   state.textContent = label;
@@ -522,6 +532,11 @@ async function startRecording() {
     say(msg, 'Choose a screen or window first.', 'error');
     return;
   }
+
+  // Hide the app so it is never in the recording; the side panel takes over the controls.
+  controlMessage = '';
+  await api.setMainVisible(false);
+  await new Promise((resolve) => setTimeout(resolve, 350));
 
   const quality = $('#quality').value;
   const res = RESOLUTIONS[quality];
@@ -608,6 +623,7 @@ async function startRecording() {
     rec.audioCtx = null;
     releaseCapture();
     say(msg, `Could not start recording: ${err.message}`, 'error');
+    api.setMainVisible(true); // show the app again so the error can be seen
   }
 }
 
@@ -671,6 +687,8 @@ async function trySave(payload) {
       ? `Saved "${r.title}" in My Recordings. Converting to MP4 in the background.`
       : `Saved "${r.title}" as ${r.format.toUpperCase()} in My Recordings.`;
     say(msg, result.warning ? `${text} ${result.warning}` : text, result.warning ? 'warn' : 'ok');
+    controlMessage = 'Saved to My Recordings';
+    reportControl();
     api.notifyRecordingSaved();
   } catch (err) {
     pendingSave = payload; // keep the data so it can be saved again
@@ -708,6 +726,19 @@ $('#btn-retry').addEventListener('click', () => {
   if (pendingSave) trySave(pendingSave);
 });
 $('#refresh-sources').addEventListener('click', loadSources);
+// Buttons on the side control panel.
+api.onControlAction((action) => {
+  if (action === 'start') {
+    if (rec.state === 'idle') startRecording();
+  } else if (action === 'pause') {
+    togglePause();
+  } else if (action === 'shot') {
+    takeScreenshot();
+  } else if (action === 'stop') {
+    stopRecording();
+  }
+});
+$('#btn-hide').addEventListener('click', () => api.setMainVisible(false));
 api.onStopRequest(() => {
   // Main asked us to save before quitting. If nothing is running, report success right away.
   if (rec.state === 'recording' || rec.state === 'paused') stopRecording();
