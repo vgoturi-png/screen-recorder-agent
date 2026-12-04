@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, session, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, session, Menu, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -128,6 +128,58 @@ function registerIpc() {
       }));
   });
 
+  // Shows a transparent overlay on the chosen screen so the user can drag out an area.
+  // Resolves to fractions of that screen (0..1), or null if cancelled.
+  ipcMain.handle('area:select', async (_e, payload) => {
+    const sourceId = String(payload?.sourceId || '');
+    if (!sourceId.startsWith('screen:')) throw new Error('Area selection works on a screen, not a window.');
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    const source = sources.find((s) => s.id === sourceId);
+    const display = (source && screen.getAllDisplays().find((d) => String(d.id) === String(source.display_id)))
+      || screen.getPrimaryDisplay();
+
+    return new Promise((resolve) => {
+      const overlay = new BrowserWindow({
+        x: display.bounds.x,
+        y: display.bounds.y,
+        width: display.bounds.width,
+        height: display.bounds.height,
+        frame: false,
+        transparent: true,
+        alwaysOnTop: true,
+        skipTaskbar: true,
+        resizable: false,
+        movable: false,
+        fullscreenable: false,
+        webPreferences: {
+          preload: path.join(__dirname, 'area-preload.js'),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      let settled = false;
+      const finish = (rect) => {
+        if (settled) return;
+        settled = true;
+        ipcMain.removeListener('area:done', onDone);
+        ipcMain.removeListener('area:cancel', onCancel);
+        if (!overlay.isDestroyed()) overlay.close();
+        resolve(rect);
+      };
+      const onDone = (e, rect) => {
+        if (e.sender === overlay.webContents) finish(rect);
+      };
+      const onCancel = (e) => {
+        if (e.sender === overlay.webContents) finish(null);
+      };
+      ipcMain.on('area:done', onDone);
+      ipcMain.on('area:cancel', onCancel);
+      overlay.on('closed', () => finish(null));
+      overlay.loadFile(path.join(__dirname, '..', 'renderer', 'area.html'));
+    });
+  });
+
   ipcMain.handle('capture:prepare', (_e, payload) => {
     pendingCapture = { sourceId: String(payload.sourceId), systemAudio: Boolean(payload.systemAudio) };
   });
@@ -164,7 +216,7 @@ function registerIpc() {
     let warning = null;
     try {
       filePath = storage.uniquePath(lib.dirs.recordings, base, '.mp4');
-      await media.convertToMp4(ffmpegPath, webm, filePath);
+      await media.convertToMp4(ffmpegPath, webm, filePath, payload.crop || null);
       format = 'mp4';
       fs.rmSync(webm, { force: true });
     } catch (err) {
@@ -419,7 +471,10 @@ function createWindow() {
 // ---------- app lifecycle ----------
 
 // Keep settings in the existing folder when the product name changes (Stepcast).
-app.setPath('userData', path.join(app.getPath('appData'), 'screen-recorder-agent'));
+// (A --user-data-dir switch, used by test runs, takes precedence.)
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'screen-recorder-agent'));
+}
 
 if (!app.requestSingleInstanceLock()) {
   // Two instances would write the same catalog file.

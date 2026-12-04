@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('recorder', {
   appInfo: () => invoke('app:info'),
   listSources: () => invoke('sources:list'),
   prepareCapture: (payload) => invoke('capture:prepare', payload),
+  selectArea: (sourceId) => invoke('area:select', { sourceId }),
   saveRecording: (payload) => invoke('recording:save', payload),
   saveScreenshot: (payload) => invoke('screenshot:save', payload),
   setRecordingState: (active) => ipcRenderer.send('recording:state', Boolean(active)),

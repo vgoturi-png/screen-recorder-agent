@@ -1,0 +1,26 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  cursor: crosshair;
+  background: rgba(10, 6, 24, 0.45);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+#hint {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: rgba(12, 7, 32, 0.85);
+  color: #f5f3ff;
+  font-size: 15px;
+}
+#box {
+  position: fixed;
+  border: 2px solid #ff7a3d;
+  background: rgba(255, 122, 61, 0.12);
+  box-shadow: 0 0 0 9999px rgba(10, 6, 24, 0.45);
+}

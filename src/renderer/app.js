@@ -28,6 +28,7 @@ const rec = {
   pausedMs: 0,
   durationMs: 0,
   tick: null,
+  crop: null,        // { x, y, w, h } as fractions of the screen, or null for the whole screen
 };
 let pendingSave = null;   // payload kept when saving fails, so the user can retry
 
@@ -318,7 +319,43 @@ async function loadSources() {
 function chooseSource(id) {
   if (rec.state !== 'idle') return;
   $('#source').value = id;
+  if (!id.startsWith('screen:')) rec.crop = null; // an area only applies to a screen
   paintSources();
+}
+
+// Area button: picks a rectangle on the chosen screen, or clears it when one is set.
+async function onAreaButton() {
+  if (rec.state !== 'idle') return;
+  const msg = $('#record-msg');
+  if (rec.crop) {
+    rec.crop = null;
+    paintArea();
+    return;
+  }
+  const sourceId = $('#source').value;
+  if (!sourceId.startsWith('screen:')) return;
+  try {
+    const r = await api.selectArea(sourceId);
+    if (r && r.w > 0 && r.h > 0) rec.crop = r;
+    paintArea();
+  } catch (err) {
+    say(msg, `Could not select an area: ${err.message}`, 'error');
+  }
+}
+
+function paintArea() {
+  const btn = $('#btn-area');
+  const label = $('#area-label');
+  const onScreen = $('#source').value.startsWith('screen:');
+  btn.textContent = rec.crop ? 'Clear area' : 'Select area';
+  btn.disabled = rec.state !== 'idle' || !onScreen;
+  if (!onScreen) {
+    label.textContent = 'Area works on a whole screen only';
+  } else if (rec.crop) {
+    label.textContent = `Area: ${Math.round(rec.crop.w * 100)}% × ${Math.round(rec.crop.h * 100)}% of screen`;
+  } else {
+    label.textContent = 'Whole screen';
+  }
 }
 
 // Marks the selected tile and shows its thumbnail as a still preview.
@@ -436,6 +473,7 @@ function updateControls() {
   const live = rec.state === 'recording' || rec.state === 'paused';
   $('#timer').classList.toggle('live', rec.state === 'recording');
   // Start is the main action while idle; Pause, Stop and Screenshot appear only while live.
+  paintArea();
   $('#btn-start').classList.toggle('hidden', rec.state !== 'idle');
   $('#btn-start').disabled = rec.state !== 'idle';
   $('#btn-pause').classList.toggle('hidden', !live);
@@ -606,6 +644,7 @@ async function finalizeRecording() {
     resolution: rec.resolution,
     sourceName: rec.sourceName,
     session: rec.session,
+    crop: rec.crop,
   };
   const blob = new Blob(rec.chunks, { type: 'video/webm' });
   rec.chunks = [];
@@ -659,6 +698,7 @@ async function takeScreenshot() {
 }
 
 $('#btn-start').addEventListener('click', startRecording);
+$('#btn-area').addEventListener('click', onAreaButton);
 $('#btn-pause').addEventListener('click', togglePause);
 $('#btn-stop').addEventListener('click', stopRecording);
 $('#btn-shot').addEventListener('click', takeScreenshot);

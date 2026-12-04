@@ -1197,3 +1197,7 @@ code { background: rgba(255, 122, 61, 0.16); color: var(--text); }
 .hero-stats { gap: 10px; }
 .hero-stats .stat { min-width: 128px; padding: 12px 14px; }
 #view-record .hero-figure { width: 160px; }
+
+/* Area selection row under the quality and toggle controls */
+.area-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.area-row .caption { margin: 0; }

@@ -55,11 +55,30 @@ async function encodeWithRollback(ffmpegPath, args, output) {
 }
 
 // WebM from MediaRecorder -> H.264/AAC MP4 with the moov atom at the front (plays in browsers while copying).
-function convertToMp4(ffmpegPath, input, output) {
+// Crop from fractions of the full frame (0..1), so it works at any capture resolution.
+// Width and height are rounded to even numbers, which yuv420p needs.
+function cropFilter(crop) {
+  if (!crop) return null;
+  const f = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v)) throw new Error('Invalid crop value.');
+    return Math.min(1, Math.max(0, v)).toFixed(4);
+  };
+  const x = f(crop.x);
+  const y = f(crop.y);
+  const w = f(crop.w);
+  const h = f(crop.h);
+  if (Number(w) <= 0 || Number(h) <= 0) throw new Error('Crop area is empty.');
+  return `crop=trunc(iw*${w}/2)*2:trunc(ih*${h}/2)*2:trunc(iw*${x}/2)*2:trunc(ih*${y}/2)*2`;
+}
+
+function convertToMp4(ffmpegPath, input, output, crop = null) {
+  const vf = cropFilter(crop);
   return encodeWithRollback(
     ffmpegPath,
     [
       '-n', '-i', input,
+      ...(vf ? ['-vf', vf] : []),
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart',
       '-c:a', 'aac', '-b:a', '160k',
@@ -78,4 +97,4 @@ function makeThumbnail(ffmpegPath, input, output) {
   );
 }
 
-module.exports = { runFfmpeg, convertToMp4, makeThumbnail };
+module.exports = { runFfmpeg, convertToMp4, makeThumbnail, cropFilter };
