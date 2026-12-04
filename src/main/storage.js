@@ -277,6 +277,17 @@ class Library {
     return this.getRecording(id);
   }
 
+  // Points a recording at its converted file (used when a background MP4 conversion finishes).
+  setRecordingFile(id, filePath, format) {
+    const size = fs.statSync(filePath).size;
+    this.run(
+      'UPDATE recordings SET file_path = ?, format = ?, size_bytes = ? WHERE id = ?',
+      [this.rel(filePath), format, size, id],
+    );
+    this.save();
+    return this.getRecording(id);
+  }
+
   // Moves the video and thumbnail into Trash and removes the catalog entry.
   // Nothing is erased: the user empties Trash themselves.
   deleteRecording(id) {

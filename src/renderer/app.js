@@ -667,7 +667,9 @@ async function trySave(payload) {
     const result = await api.saveRecording(payload);
     pendingSave = null;
     const r = result.recording;
-    const text = `Saved "${r.title}" as ${r.format.toUpperCase()} in My Recordings.`;
+    const text = result.converting
+      ? `Saved "${r.title}" in My Recordings. Converting to MP4 in the background.`
+      : `Saved "${r.title}" as ${r.format.toUpperCase()} in My Recordings.`;
     say(msg, result.warning ? `${text} ${result.warning}` : text, result.warning ? 'warn' : 'ok');
     api.notifyRecordingSaved();
   } catch (err) {

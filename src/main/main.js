@@ -204,29 +204,12 @@ function registerIpc() {
     const title = String(payload.title || '').trim() || `Recording ${nowStamp()}`;
     const base = storage.sanitizeName(title);
 
-    // 1) Keep the raw WebM in a temp work folder.
-    const workDir = path.join(os.tmpdir(), 'ScreenRecorderAgent-work');
-    fs.mkdirSync(workDir, { recursive: true });
-    const webm = storage.uniquePath(workDir, base, '.webm');
-    fs.writeFileSync(webm, data, { flag: 'wx' });
-
-    // 2) Convert to MP4 in Recordings. If that fails, keep the WebM as the saved file.
-    let filePath;
-    let format;
-    let warning = null;
-    try {
-      filePath = storage.uniquePath(lib.dirs.recordings, base, '.mp4');
-      await media.convertToMp4(ffmpegPath, webm, filePath, payload.crop || null);
-      format = 'mp4';
-      fs.rmSync(webm, { force: true });
-    } catch (err) {
-      console.error('MP4 conversion failed:', err.message);
-      warning = 'MP4 conversion failed, so the recording was saved as WebM.';
-      filePath = storage.uniquePath(lib.dirs.recordings, base, '.webm');
-      fs.copyFileSync(webm, filePath, fs.constants.COPYFILE_EXCL);
-      fs.rmSync(webm, { force: true });
-      format = 'webm';
-    }
+    // 1) Save the WebM into Recordings right away, so it appears in My Recordings at once.
+    const webmPath = storage.uniquePath(lib.dirs.recordings, base, '.webm');
+    fs.writeFileSync(webmPath, data, { flag: 'wx' });
+    const filePath = webmPath;
+    const format = 'webm';
+    const warning = null;
 
     // 3) Thumbnail (optional).
     let thumbnailPath = null;
@@ -249,7 +232,9 @@ function registerIpc() {
       thumbnailPath,
     });
     lib.linkSession(payload.session, rec.id);
-    return { recording: toRendererRecording(rec), warning };
+    // 5) Convert to MP4 in the background; the recording is already usable as WebM.
+    queueMp4Conversion({ lib, recordingId: rec.id, webmPath, base, crop: payload.crop || null });
+    return { recording: toRendererRecording(rec), warning, converting: true };
   });
 
   ipcMain.handle('screenshot:save', (_e, payload) => {
@@ -323,6 +308,32 @@ function registerIpc() {
 }
 
 // ---------- window ----------
+
+// Background MP4 conversion. One at a time, so several saves don't fight for the CPU.
+// If it fails, the WebM stays as the saved recording.
+let mp4Queue = Promise.resolve();
+
+function queueMp4Conversion(job) {
+  mp4Queue = mp4Queue.then(() => convertWebmToMp4(job)).catch(() => {});
+  return mp4Queue;
+}
+
+async function convertWebmToMp4({ lib, recordingId, webmPath, base, crop }) {
+  if (!fs.existsSync(webmPath)) return;
+  // Encode to a temporary name and rename only when finished, so a cut-off run never leaves a half MP4 behind.
+  const tmpPath = path.join(lib.dirs.recordings, `.converting-${recordingId}.mp4`);
+  try {
+    fs.rmSync(tmpPath, { force: true });
+    await media.convertToMp4(ffmpegPath, webmPath, tmpPath, crop);
+    const mp4Path = storage.uniquePath(lib.dirs.recordings, base, '.mp4');
+    fs.renameSync(tmpPath, mp4Path);
+    lib.setRecordingFile(recordingId, mp4Path, 'mp4');
+    // The WebM goes to Trash, not deleted, in line with the rest of the app.
+    fs.renameSync(webmPath, storage.uniquePath(lib.dirs.trash, base, '.webm'));
+  } catch (err) {
+    console.error('Background MP4 conversion failed; keeping the WebM:', err.message);
+  }
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -428,6 +439,7 @@ function createWindow() {
               playback,
             };
           })()`, true);
+          await mp4Queue; // let the background MP4 conversion finish before checking the library
           const lib = requireLibrary();
           const list = lib.listRecordings();
           const shots = list.length ? lib.listScreenshots(list[0].id) : [];
