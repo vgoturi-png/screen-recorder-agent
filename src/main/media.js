@@ -40,11 +40,11 @@ function runFfmpeg(ffmpegPath, args, timeoutMs = DEFAULT_TIMEOUT_MS) {
   });
 }
 
-async function encodeWithRollback(ffmpegPath, args, output) {
+async function encodeWithRollback(ffmpegPath, args, output, timeoutMs) {
   // FFmpeg 6 exits 0 when -n blocks an existing file, so check explicitly.
   if (fs.existsSync(output)) throw new Error(`Refusing to overwrite ${output}`);
   try {
-    await runFfmpeg(ffmpegPath, args);
+    await runFfmpeg(ffmpegPath, args, timeoutMs);
     if (!fs.existsSync(output) || fs.statSync(output).size === 0) {
       throw new Error(`FFmpeg produced no output: ${output}`);
     }
@@ -72,19 +72,22 @@ function cropFilter(crop) {
   return `crop=trunc(iw*${w}/2)*2:trunc(ih*${h}/2)*2:trunc(iw*${x}/2)*2:trunc(ih*${y}/2)*2`;
 }
 
-function convertToMp4(ffmpegPath, input, output, crop = null) {
+function convertToMp4(ffmpegPath, input, output, crop = null, timeoutMs = DEFAULT_TIMEOUT_MS) {
   const vf = cropFilter(crop);
   return encodeWithRollback(
     ffmpegPath,
     [
       '-n', '-i', input,
       ...(vf ? ['-vf', vf] : []),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+      // MediaRecorder WebM reports an odd 1000 fps timebase; a fixed 30 fps keeps the encode fast.
+      '-r', '30',
+      '-c:v', 'libx264', '-preset', 'superfast', '-crf', '23', '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart',
       '-c:a', 'aac', '-b:a', '160k',
       output,
     ],
     output,
+    timeoutMs,
   );
 }
 

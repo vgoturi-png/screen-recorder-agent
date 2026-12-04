@@ -233,7 +233,7 @@ function registerIpc() {
     });
     lib.linkSession(payload.session, rec.id);
     // 5) Convert to MP4 in the background; the recording is already usable as WebM.
-    queueMp4Conversion({ lib, recordingId: rec.id, webmPath, base, crop: payload.crop || null });
+    queueMp4Conversion({ lib, recordingId: rec.id, webmPath, base, crop: payload.crop || null, durationMs: payload.durationMs });
     return { recording: toRendererRecording(rec), warning, converting: true };
   });
 
@@ -313,18 +313,24 @@ function registerIpc() {
 // If it fails, the WebM stays as the saved recording.
 let mp4Queue = Promise.resolve();
 
+// Time allowed for converting: at least 10 minutes, and 4 times the recording length for long ones.
+function conversionTimeoutMs(durationMs) {
+  const minutes10 = 10 * 60 * 1000;
+  return Math.max(minutes10, 4 * Math.max(0, Number(durationMs) || 0));
+}
+
 function queueMp4Conversion(job) {
   mp4Queue = mp4Queue.then(() => convertWebmToMp4(job)).catch(() => {});
   return mp4Queue;
 }
 
-async function convertWebmToMp4({ lib, recordingId, webmPath, base, crop }) {
+async function convertWebmToMp4({ lib, recordingId, webmPath, base, crop, durationMs }) {
   if (!fs.existsSync(webmPath)) return;
   // Encode to a temporary name and rename only when finished, so a cut-off run never leaves a half MP4 behind.
   const tmpPath = path.join(lib.dirs.recordings, `.converting-${recordingId}.mp4`);
   try {
     fs.rmSync(tmpPath, { force: true });
-    await media.convertToMp4(ffmpegPath, webmPath, tmpPath, crop);
+    await media.convertToMp4(ffmpegPath, webmPath, tmpPath, crop, conversionTimeoutMs(durationMs));
     const mp4Path = storage.uniquePath(lib.dirs.recordings, base, '.mp4');
     fs.renameSync(tmpPath, mp4Path);
     lib.setRecordingFile(recordingId, mp4Path, 'mp4');
