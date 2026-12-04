@@ -6,7 +6,10 @@
 const fs = require('fs');
 const { spawn } = require('child_process');
 
-function runFfmpeg(ffmpegPath, args) {
+// A hung FFmpeg must not block the save forever: kill it after timeoutMs.
+const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+
+function runFfmpeg(ffmpegPath, args, timeoutMs = DEFAULT_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     if (!ffmpegPath || !fs.existsSync(ffmpegPath)) {
       reject(new Error('FFmpeg binary not found.'));
@@ -16,12 +19,22 @@ function runFfmpeg(ffmpegPath, args) {
       windowsHide: true,
     });
     let stderr = '';
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill();
+    }, timeoutMs);
     proc.stderr.on('data', (chunk) => {
       stderr = (stderr + chunk).slice(-2000);
     });
-    proc.on('error', reject);
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
     proc.on('close', (code) => {
-      if (code === 0) resolve();
+      clearTimeout(timer);
+      if (timedOut) reject(new Error('FFmpeg timed out and was stopped.'));
+      else if (code === 0) resolve();
       else reject(new Error(`FFmpeg exited with code ${code}: ${stderr.trim()}`));
     });
   });
