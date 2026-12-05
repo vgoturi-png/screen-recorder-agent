@@ -81,7 +81,7 @@ function convertToMp4(ffmpegPath, input, output, crop = null, timeoutMs = DEFAUL
       ...(vf ? ['-vf', vf] : []),
       // MediaRecorder WebM reports an odd 1000 fps timebase; a fixed 30 fps keeps the encode fast.
       '-r', '30',
-      '-c:v', 'libx264', '-preset', 'superfast', '-crf', '23', '-pix_fmt', 'yuv420p',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p',
       '-movflags', '+faststart',
       '-c:a', 'aac', '-b:a', '160k',
       output,
