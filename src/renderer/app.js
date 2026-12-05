@@ -471,7 +471,17 @@ let controlMessage = '';
 
 // Keeps the side control panel in step with the recording.
 function reportControl() {
-  api.reportControl({ state: rec.state, elapsedMs: elapsedMs(), message: controlMessage });
+  api.reportControl({
+    state: rec.state,
+    elapsedMs: elapsedMs(),
+    message: controlMessage,
+    settings: {
+      quality: $('#quality').value,
+      mic: $('#mic').checked,
+      sysaudio: $('#sysaudio').checked,
+      webcam: $('#webcam').checked,
+    },
+  });
 }
 
 function updateControls() {
@@ -807,7 +817,9 @@ $('#btn-retry').addEventListener('click', () => {
 $('#refresh-sources').addEventListener('click', loadSources);
 // Buttons on the side control panel.
 api.onControlAction((action) => {
-  if (action === 'start') {
+  if (action === 'settings') {
+    showView('settings');
+  } else if (action === 'start') {
     if (rec.state === 'idle') startRecording();
   } else if (action === 'pause') {
     togglePause();
@@ -818,6 +830,20 @@ api.onControlAction((action) => {
   }
 });
 $('#btn-hide').addEventListener('click', () => api.setMainVisible(false));
+// Quick settings changed in the side panel: click the same controls the form uses.
+api.onControlSet(({ key, value }) => {
+  if (rec.state !== 'idle') return;
+  if (key === 'quality') {
+    document.querySelector(`#rec-quality button[data-value="${value}"]`)?.click();
+  } else {
+    const box = $(key === 'mic' ? '#mic' : key === 'sysaudio' ? '#sysaudio' : '#webcam');
+    if (box.checked !== Boolean(value)) box.click();
+  }
+  reportControl();
+});
+// Keep the panel in step when the form changes.
+['#mic', '#sysaudio', '#webcam'].forEach((id) => $(id).addEventListener('change', reportControl));
+$('#rec-quality').addEventListener('click', () => setTimeout(reportControl, 0));
 api.onStopRequest(() => {
   // Main asked us to save before quitting. If nothing is running, report success right away.
   if (rec.state === 'recording' || rec.state === 'paused') stopRecording();

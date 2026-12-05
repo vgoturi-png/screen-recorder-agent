@@ -105,3 +105,77 @@ html, body {
   margin-top: auto;
 }
 .hidden { display: none !important; }
+
+/* Quick settings */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.settings.hidden { display: none; }
+.label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #d6cfee;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.seg-btn {
+  flex: 1;
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: #d6cfee;
+  background: transparent;
+  cursor: pointer;
+}
+.seg-btn.on { background: #ff7a3d; color: #120a22; }
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f5f3ff;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+.toggle:hover { background: rgba(255, 255, 255, 0.16); }
+.pill {
+  width: 30px;
+  height: 16px;
+  border-radius: 8px;
+  background: #3a3350;
+  position: relative;
+  flex: 0 0 auto;
+}
+.pill::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f5f3ff;
+  transition: left 0.15s;
+}
+.toggle[aria-pressed="true"] .pill { background: #ff7a3d; }
+.toggle[aria-pressed="true"] .pill::after { left: 16px; }
+.btn:disabled { opacity: 0.4; cursor: default; }

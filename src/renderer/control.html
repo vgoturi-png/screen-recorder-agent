@@ -18,6 +18,25 @@
     </div>
     <div id="time" class="time">00:00</div>
     <div id="msg" class="msg"></div>
+
+    <div id="settings" class="settings">
+      <div class="label">Quality</div>
+      <div class="seg" role="radiogroup" aria-label="Quality">
+        <button type="button" class="seg-btn" data-quality="720p">720p</button>
+        <button type="button" class="seg-btn" data-quality="1080p">1080p</button>
+        <button type="button" class="seg-btn" data-quality="4K">4K</button>
+      </div>
+      <button id="t-mic" class="toggle" type="button" aria-pressed="false">
+        <span>Microphone</span><span class="pill"></span>
+      </button>
+      <button id="t-sys" class="toggle" type="button" aria-pressed="false">
+        <span>System audio</span><span class="pill"></span>
+      </button>
+      <button id="t-cam" class="toggle" type="button" aria-pressed="false">
+        <span>Webcam bubble</span><span class="pill"></span>
+      </button>
+    </div>
+
     <button id="c-start" class="btn start" type="button">
       <span class="icon">●</span><span>Start recording</span>
     </button>
@@ -30,6 +49,7 @@
     <button id="c-stop" class="btn stop" type="button">
       <span class="icon">■</span><span>Stop &amp; save</span>
     </button>
+    <button id="c-settings" class="btn ghost" type="button">All settings</button>
     <button id="c-open" class="btn ghost" type="button">Open Stepcast</button>
   </div>
   <script src="control.js"></script>

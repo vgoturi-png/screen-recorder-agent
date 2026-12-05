@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('recorder', {
   setMainVisible: (visible) => invoke('main:visible', Boolean(visible)),
   reportControl: (info) => ipcRenderer.send('control:report', info),
   onControlAction: (callback) => ipcRenderer.on('control:action', (_e, action) => callback(action)),
+  onControlSet: (callback) => ipcRenderer.on('control:set', (_e, payload) => callback(payload)),
   saveRecording: (payload) => invoke('recording:save', payload),
   saveScreenshot: (payload) => invoke('screenshot:save', payload),
   setRecordingState: (active) => ipcRenderer.send('recording:state', Boolean(active)),

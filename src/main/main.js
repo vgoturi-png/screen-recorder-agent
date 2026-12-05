@@ -190,6 +190,7 @@ function registerIpc() {
 
   ipcMain.on('control:report', (_e, info) => {
     controlInfo = {
+      settings: info?.settings ? { ...info.settings } : controlInfo.settings,
       state: String(info?.state || 'idle'),
       elapsedMs: Number(info?.elapsedMs) || 0,
       message: String(info?.message || ''),
@@ -202,6 +203,7 @@ function registerIpc() {
       showMainWindow();
       return;
     }
+    if (action === 'settings') showMainWindow(); // then the app opens its settings page
     if (action === 'close') {
       // Only offered while idle, so closing never leaves a recording without controls.
       panelDismissed = true;
@@ -209,6 +211,13 @@ function registerIpc() {
       return;
     }
     if (win && !win.isDestroyed()) win.webContents.send('control:action', action);
+  });
+
+  // Quick settings changed in the side panel; the app applies them to the recording form.
+  ipcMain.on('control:set', (_e, payload) => {
+    const allowed = new Set(['quality', 'mic', 'sysaudio', 'webcam']);
+    if (!allowed.has(payload?.key) || !win || win.isDestroyed()) return;
+    win.webContents.send('control:set', { key: payload.key, value: payload.value });
   });
 
   ipcMain.handle('capture:prepare', (_e, payload) => {
@@ -370,9 +379,9 @@ function registerShortcuts() {
 // Shown only while the main window is hidden (during recording, or when the user hides the app).
 // It is excluded from screen capture, so it never appears in a recording.
 let controlWin = null;
-let controlInfo = { state: 'idle', elapsedMs: 0, message: '' };
-const CONTROL_WIDTH = 176;
-const CONTROL_HEIGHT = 290;
+let controlInfo = { state: 'idle', elapsedMs: 0, message: '', settings: null };
+const CONTROL_WIDTH = 200;
+const CONTROL_HEIGHT = 440;
 let panelDismissed = false; // true after the user closes the panel; reset when the app is hidden again
 
 // Bottom-right corner of the main screen, above the taskbar.
@@ -476,6 +485,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280,
     height: 820,
+    show: false, // the side panel opens first; the app window is shown from the panel or the Start menu
     minWidth: 980,
     minHeight: 640,
     title: WINDOW_TITLE,
@@ -488,6 +498,9 @@ function createWindow() {
     },
   });
   Menu.setApplicationMenu(null);
+
+  // The side panel is the default view: show it once the app has loaded.
+  win.webContents.once('did-finish-load', syncControlBar);
 
   // Keep the side panel in step with the main window.
   win.on('show', syncControlBar);
