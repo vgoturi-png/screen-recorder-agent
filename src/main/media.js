@@ -100,4 +100,20 @@ function makeThumbnail(ffmpegPath, input, output) {
   );
 }
 
-module.exports = { runFfmpeg, convertToMp4, makeThumbnail, cropFilter };
+// Animated GIF from the first 60 seconds: 10 fps, 640 px wide, with a palette for good colours.
+const GIF_MAX_SECONDS = 60;
+
+function convertToGif(ffmpegPath, input, output) {
+  return encodeWithRollback(
+    ffmpegPath,
+    [
+      '-n', '-i', input, '-t', String(GIF_MAX_SECONDS),
+      '-filter_complex', 'fps=10,scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer',
+      '-loop', '0',
+      output,
+    ],
+    output,
+  );
+}
+
+module.exports = { runFfmpeg, convertToMp4, makeThumbnail, cropFilter, convertToGif };

@@ -29,6 +29,7 @@ const rec = {
   durationMs: 0,
   tick: null,
   crop: null,        // { x, y, w, h } as fractions of the screen, or null for the whole screen
+  compositor: null,  // webcam bubble compositor while a recording uses one
 };
 let pendingSave = null;   // payload kept when saving fails, so the user can retry
 
@@ -505,7 +506,70 @@ function updateControls() {
   $('#storage-reset').disabled = rec.state !== 'idle';
 }
 
+// Draws the screen with a round webcam bubble in the bottom-right corner, at the recording's size.
+// Returns a video track for MediaRecorder and a stop() that releases the canvas and timers.
+function startWebcamCompositor(screenTrack, camStream, res) {
+  const screenVideo = document.createElement('video');
+  screenVideo.muted = true;
+  screenVideo.srcObject = new MediaStream([screenTrack]);
+  const camVideo = document.createElement('video');
+  camVideo.muted = true;
+  camVideo.srcObject = camStream;
+  screenVideo.play().catch(() => {});
+  camVideo.play().catch(() => {});
+
+  const canvas = document.createElement('canvas');
+  canvas.width = res.width;
+  canvas.height = res.height;
+  const ctx = canvas.getContext('2d');
+  const size = Math.round(canvas.height * 0.22);
+  const margin = Math.round(canvas.height * 0.03);
+  const cx = canvas.width - margin - size / 2;
+  const cy = canvas.height - margin - size / 2;
+
+  const timer = setInterval(() => {
+    if (screenVideo.readyState >= 2) ctx.drawImage(screenVideo, 0, 0, canvas.width, canvas.height);
+    else {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    if (camVideo.readyState >= 2 && camVideo.videoWidth) {
+      const vw = camVideo.videoWidth;
+      const vh = camVideo.videoHeight;
+      const scale = Math.max(size / vw, size / vh); // cover the circle
+      const dw = vw * scale;
+      const dh = vh * scale;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(camVideo, cx - dw / 2, cy - dh / 2, dw, dh);
+      ctx.restore();
+      ctx.lineWidth = Math.max(3, Math.round(canvas.height * 0.005));
+      ctx.strokeStyle = '#ff7a3d';
+      ctx.beginPath();
+      ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }, 1000 / 30);
+
+  const track = canvas.captureStream(30).getVideoTracks()[0];
+  return {
+    track,
+    stop() {
+      clearInterval(timer);
+      screenVideo.srcObject = null;
+      camVideo.srcObject = null;
+      track.stop();
+    },
+  };
+}
+
 function releaseCapture() {
+  if (rec.compositor) {
+    rec.compositor.stop();
+    rec.compositor = null;
+  }
   clearInterval(rec.tick);
   rec.tick = null;
   rec.streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
@@ -565,7 +629,18 @@ async function startRecording() {
     }
 
     const videoTrack = display.getVideoTracks()[0];
-    const output = new MediaStream([videoTrack]);
+    let outputVideo = videoTrack;
+    if ($('#webcam').checked) {
+      try {
+        const cam = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+        streams.push(cam);
+        rec.compositor = startWebcamCompositor(videoTrack, cam, res);
+        outputVideo = rec.compositor.track;
+      } catch {
+        say(msg, 'Webcam unavailable; recording without the bubble.', 'warn');
+      }
+    }
+    const output = new MediaStream([outputVideo]);
     if (audioTracks.length === 1) {
       output.addTrack(audioTracks[0]);
     } else if (audioTracks.length > 1) {
@@ -619,6 +694,10 @@ async function startRecording() {
     }
   } catch (err) {
     streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
+    if (rec.compositor) {
+      rec.compositor.stop();
+      rec.compositor = null;
+    }
     if (rec.audioCtx) rec.audioCtx.close().catch(() => {});
     rec.audioCtx = null;
     releaseCapture();
@@ -749,6 +828,18 @@ api.onStopRequest(() => {
 
 let searchTimer = null;
 
+// Creates a GIF next to the recording (first 60 seconds). Shows progress in the library message bar.
+async function makeGif(r) {
+  const msg = $('#library-msg');
+  say(msg, `Making a GIF from "${r.title}"… this can take a few minutes.`, '');
+  try {
+    const result = await api.library.gif(r.id);
+    say(msg, `GIF saved: ${result.gifPath}`, 'ok');
+  } catch (err) {
+    say(msg, `GIF failed: ${err.message}`, 'error');
+  }
+}
+
 function makeActionButton(label, action, { disabled = false, danger = false, primary = false } = {}) {
   const button = el('button', danger ? 'danger' : primary ? 'primary' : '', label);
   button.disabled = disabled;
@@ -792,6 +883,7 @@ function renderRecording(r) {
     makeActionButton('Open', () => openDetail(r), { disabled: !r.exists, primary: true }),
     makeActionButton('Rename', () => renameRecording(r), { disabled: !r.exists }),
     makeActionButton('Download copy', () => exportRecording(r), { disabled: !r.exists }),
+    makeActionButton('GIF', () => makeGif(r), { disabled: !r.exists }),
     makeActionButton('Show in folder', () => api.library.reveal(r.id), { disabled: !r.exists }),
     makeActionButton('Delete', () => deleteRecording(r), { danger: true }),
   );

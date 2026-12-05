@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, session, Menu, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, session, Menu, screen, globalShortcut } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -308,6 +308,17 @@ function registerIpc() {
     shell.showItemInFolder(rec.filePath);
   });
 
+  // Makes a GIF next to the recording in the Recordings folder (never overwrites).
+  ipcMain.handle('library:gif', async (_e, payload) => {
+    const rec = recordingOrThrow(payload.id);
+    if (!rec.exists) throw new Error('The video file is missing from the storage folder.');
+    const lib = requireLibrary();
+    const base = path.basename(rec.filePath, path.extname(rec.filePath));
+    const gifPath = storage.uniquePath(lib.dirs.recordings, base, '.gif');
+    await media.convertToGif(ffmpegPath, rec.filePath, gifPath);
+    return { gifPath };
+  });
+
   ipcMain.handle('storage:info', () => ({
     ...requireLibrary().stats(),
     defaultRoot: storage.defaultRoot(app.getPath('documents')),
@@ -339,6 +350,21 @@ function registerIpc() {
 }
 
 // ---------- window ----------
+
+// ---------- keyboard shortcuts ----------
+// Work from any app: Alt+S starts or stops, Alt+Q pauses or resumes.
+function registerShortcuts() {
+  const send = (action) => {
+    if (win && !win.isDestroyed()) win.webContents.send('control:action', action);
+  };
+  const tryRegister = (accelerator, handler) => {
+    if (!globalShortcut.register(accelerator, handler)) {
+      console.error(`Shortcut ${accelerator} is in use by another program.`);
+    }
+  };
+  tryRegister('Alt+S', () => send(recordingActive ? 'stop' : 'start'));
+  tryRegister('Alt+Q', () => send('pause'));
+}
 
 // ---------- side control panel ----------
 // Shown only while the main window is hidden (during recording, or when the user hides the app).
@@ -455,6 +481,7 @@ function createWindow() {
     title: WINDOW_TITLE,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      backgroundThrottling: false, // keeps the webcam bubble and timer running while the window is hidden
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -645,6 +672,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     await boot();
     createWindow();
+    registerShortcuts();
   }).catch((err) => {
     console.error(err);
     dialog.showErrorBox('Stepcast could not start', String(err.message || err));
@@ -652,4 +680,5 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => globalShortcut.unregisterAll());
 }
